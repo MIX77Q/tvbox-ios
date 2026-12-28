@@ -21,3 +21,6 @@ __pycache__/
 
 # WorkBuddy 本地数据
 .workbuddy/
+
+# 本地临时目录（GitHub Actions 日志、API 探针）
+.tmp_gh/
