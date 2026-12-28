@@ -39,6 +39,7 @@ struct SiteView: View {
         .background(Palette.bg.ignoresSafeArea())
         .navigationTitle(site.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
         .task {
             if !didLoad {
                 didLoad = true
@@ -88,11 +89,11 @@ struct SiteView: View {
                             Text(selectedName(for: group)).font(.footnote).lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                         }
-                        .foregroundColor(.white.opacity(0.9))
+                        .foregroundColor(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Palette.cardHi)
-                        .clipShape(Capsule())
+                        .background(Capsule().fill(Palette.card))
+                        .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.7), lineWidth: 0.8))
                     }
                 }
             }
@@ -133,7 +134,7 @@ struct SiteView: View {
             NoteView(icon: "film", title: "暂无内容", message: "这个分类下没有找到影片，换个分类或筛选条件试试")
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 16) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 16) {
                     ForEach(items) { vod in
                         NavigationLink(value: Route.detail(configID, site.key, vod.id)) {
                             PosterCard(vod: vod)
@@ -146,7 +147,7 @@ struct SiteView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .padding(.top, 12)
 
                 if loadingMore {

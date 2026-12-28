@@ -24,3 +24,6 @@ __pycache__/
 
 # 本地临时目录（GitHub Actions 日志、API 探针）
 .tmp_gh/
+
+# 参考仓库（临时克隆，不入库）
+research/avbox_ref/repo/

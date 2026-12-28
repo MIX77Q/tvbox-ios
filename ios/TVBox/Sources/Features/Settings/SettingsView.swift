@@ -1,14 +1,327 @@
 import SwiftUI
 
+enum SettingsRoute: Hashable {
+    case sources
+    case appearance
+    case playback
+    case preference
+    case data
+    case about
+}
+
+private enum SettingsTarget: Hashable {
+    case route(SettingsRoute)
+    case action(String)
+}
+
+private struct SettingEntry: Identifiable {
+    let id: String
+    let icon: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    let target: SettingsTarget
+}
+
+private struct SettingsPage<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            Palette.bg.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    content
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 30)
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+    }
+}
+
+private struct GroupLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(Palette.secondary)
+            .padding(.horizontal, 4)
+            .padding(.top, 4)
+    }
+}
+
+private struct InfoCard: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundColor(Palette.secondary)
+            .lineSpacing(3)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.card))
+    }
+}
+
+// MARK: - 设置首页
+
 struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
-    @AppStorage("preferredParse") private var preferredParse = ""
+    @EnvironmentObject private var settings: AppSettings
+    var onOpenLive: () -> Void = {}
+    var onSelectTab: (AppTab) -> Void = { _ in }
+    var onSearch: (String) -> Void = { _ in }
+
+    @State private var query = ""
+    @State private var cacheText = ""
+    @State private var alertState: AlertState?
+
+    private var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.0"
+    }
+
+    private var entries: [SettingEntry] {
+        [
+            SettingEntry(id: "sources", icon: "play.circle.fill", tint: .blue, title: "点播", subtitle: "配置源、站点列表与引擎覆盖", target: .route(.sources)),
+            SettingEntry(id: "live", icon: "play.tv.fill", tint: .green, title: "直播", subtitle: "直播源与频道", target: .action("live")),
+            SettingEntry(id: "appearance", icon: "paintpalette.fill", tint: .orange, title: "外观设置", subtitle: "外观模式、主题色、收藏列数", target: .route(.appearance)),
+            SettingEntry(id: "playback", icon: "puzzlepiece.fill", tint: .blue, title: "播放设置", subtitle: "默认解析线路", target: .route(.playback)),
+            SettingEntry(id: "preference", icon: "slider.horizontal.3", tint: .teal, title: "偏好设置", subtitle: "默认启动页", target: .route(.preference)),
+            SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", target: .route(.data)),
+            SettingEntry(id: "cache", icon: "trash.fill", tint: .gray, title: "清除缓存", subtitle: "清理图片与网络请求缓存", target: .action("cache")),
+            SettingEntry(id: "about", icon: "info.circle.fill", tint: .indigo, title: "关于", subtitle: "版本与说明", target: .route(.about)),
+        ]
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var mainEntries: [SettingEntry] {
+        Array(entries.prefix(5))
+    }
+
+    private var moreEntries: [SettingEntry] {
+        Array(entries.dropFirst(5))
+    }
+
+    private var filteredEntries: [SettingEntry] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        let keyword = trimmedQuery.lowercased()
+        return entries.filter { $0.title.lowercased().contains(keyword) || $0.subtitle.lowercased().contains(keyword) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Palette.bg.ignoresSafeArea()
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("设置")
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .foregroundColor(Palette.text)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 6)
+
+                        searchField
+
+                        if trimmedQuery.isEmpty {
+                            appCard
+                            rowsCard(mainEntries)
+                            rowsCard(moreEntries)
+                        } else if filteredEntries.isEmpty {
+                            NoteView(icon: "magnifyingglass", title: "没有匹配的设置项", message: "换个关键词试试")
+                        } else {
+                            rowsCard(filteredEntries)
+                        }
+                        Color.clear.frame(height: 16)
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                FloatingNavBar(current: .settings, onSelect: onSelectTab, onLive: onOpenLive, onSearch: { onSearch("") })
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: SettingsRoute.self) { route in
+                switch route {
+                case .sources: SourcesSettingsView()
+                case .appearance: AppearanceSettingsView()
+                case .playback: PlaybackSettingsView()
+                case .preference: PreferenceSettingsView()
+                case .data: DataSettingsView()
+                case .about: AboutSettingsView()
+                }
+            }
+            .alert(item: $alertState) { item in
+                Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
+            }
+            .onAppear { refreshCacheText() }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
+            TextField("搜索设置项", text: $query)
+                .foregroundColor(Palette.text)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundColor(Palette.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+        .background(Capsule().fill(Palette.card))
+        .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
+    }
+
+    private var appCard: some View {
+        NavigationLink(value: SettingsRoute.about) {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 56, height: 56)
+                    Image(systemName: "play.tv.fill")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("TVBox")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(Palette.text)
+                    Text("版本 \(appVersion)")
+                        .font(.system(size: 13))
+                        .foregroundColor(Palette.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Palette.tertiary)
+            }
+            .padding(14)
+            .cardStyle(radius: 22)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func rowsCard(_ list: [SettingEntry]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { entry in
+                rowView(entry.element)
+                if entry.offset < list.count - 1 {
+                    Divider().padding(.leading, 60)
+                }
+            }
+        }
+        .cardStyle(radius: 20)
+    }
+
+    @ViewBuilder
+    private func rowView(_ entry: SettingEntry) -> some View {
+        switch entry.target {
+        case .route(let route):
+            NavigationLink(value: route) {
+                rowContent(entry)
+            }
+            .buttonStyle(.plain)
+        case .action(let name):
+            Button {
+                handleAction(name)
+            } label: {
+                rowContent(entry)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func rowContent(_ entry: SettingEntry) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: entry.icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(entry.tint)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(entry.tint.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Palette.text)
+                Text(entry.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if entry.id == "cache", !cacheText.isEmpty {
+                Text(cacheText)
+                    .font(.system(size: 13))
+                    .foregroundColor(Palette.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Palette.tertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    @MainActor
+    private func handleAction(_ name: String) {
+        if name == "live" {
+            onOpenLive()
+        } else if name == "cache" {
+            URLCache.shared.removeAllCachedResponses()
+            refreshCacheText()
+            alertState = AlertState(title: "已清除缓存", message: "已清理图片与网络请求缓存，配置源缓存、观看历史、收藏与追剧不受影响。")
+        }
+    }
+
+    @MainActor
+    private func refreshCacheText() {
+        let bytes = URLCache.shared.currentDiskUsage + URLCache.shared.currentMemoryUsage
+        cacheText = formatBytes(bytes)
+    }
+
+    private func formatBytes(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 { return String(format: "%.1fMB", Double(bytes) / 1048576.0) }
+        if bytes >= 1024 { return String(format: "%.0fKB", Double(bytes) / 1024.0) }
+        return "\(bytes)B"
+    }
+}
+
+// MARK: - 点播 / 配置源管理
+
+private struct SourcesSettingsView: View {
+    @EnvironmentObject private var store: AppStore
 
     @State private var showAdd = false
     @State private var newURL = ""
     @State private var adding = false
     @State private var addError: String?
-    @State private var alert: AlertMessage?
+    @State private var alertState: AlertState?
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -17,282 +330,214 @@ struct SettingsView: View {
     }()
 
     var body: some View {
-        NavigationStack {
-            List {
-                configSection
-                coverageSection
-                playSection
-                dataSection
-                aboutSection
+        SettingsPage("点播") {
+            GroupLabel(text: "配置源")
+            VStack(spacing: 0) {
+                ForEach(Array(store.entries.enumerated()), id: \.element.id) { entry in
+                    configRow(entry.element)
+                    if entry.offset < store.entries.count - 1 {
+                        Divider().padding(.leading, 44)
+                    }
+                }
+                Divider().padding(.leading, 44)
+                Button {
+                    newURL = ""
+                    addError = nil
+                    showAdd = true
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus.circle.fill").foregroundColor(Palette.accent)
+                        Text("添加配置源")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.accent)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(Palette.bg.ignoresSafeArea())
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showAdd) { addSheet }
-            .alert(item: $alert) { item in
-                Alert(title: Text("提示"), message: Text(item.text), dismissButton: .default(Text("好")))
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "支持 TVBox 标准 JSON（sites / lives / parses / spider）。点按圆形按钮切换当前配置；右侧箭头刷新，垃圾桶删除；相对路径（./js/…、./lib/…）会按配置地址自动补全。")
+
+            if let entry = store.activeEntry, let config = store.config(entry.id) {
+                coverageCard(entry: entry, config: config)
             }
+        }
+        .sheet(isPresented: $showAdd) { addSheet }
+        .alert(item: $alertState) { item in
+            if let confirmTitle = item.confirmTitle, let action = item.action {
+                return Alert(
+                    title: Text(item.title),
+                    message: Text(item.message),
+                    primaryButton: .destructive(Text(confirmTitle)) { action() },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            }
+            return Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
         }
     }
 
-    // MARK: - 配置源
-
-    private var configSection: some View {
-        Section {
-            ForEach(store.entries) { entry in
+    private func configRow(_ entry: ConfigEntry) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                store.setActive(entry.id)
+            } label: {
                 HStack(spacing: 10) {
-                    Button {
-                        store.setActive(entry.id)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: entry.id == store.activeEntry?.id ? "largecircle.fill.circle" : "circle")
-                                .foregroundColor(entry.id == store.activeEntry?.id ? Palette.accent : Palette.secondary)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                Text(entry.url)
-                                    .font(.caption2)
-                                    .foregroundColor(Palette.secondary)
-                                    .lineLimit(1)
-                                Text(statusLine(entry))
-                                    .font(.caption2)
-                                    .foregroundColor(Palette.tertiary)
-                                    .lineLimit(2)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .contentShape(Rectangle())
+                    Image(systemName: entry.id == store.activeEntry?.id ? "largecircle.fill.circle" : "circle")
+                        .foregroundColor(entry.id == store.activeEntry?.id ? Palette.accent : Palette.tertiary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.name)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(1)
+                        Text(entry.url)
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.tertiary)
+                            .lineLimit(1)
+                        Text(statusLine(entry))
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.secondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
-                    if store.refreshingIDs.contains(entry.id) {
-                        ProgressView().scaleEffect(0.8)
-                    } else {
-                        Button {
-                            Task { await store.refresh(entry.id) }
-                        } label: {
-                            Image(systemName: "arrow.clockwise").foregroundColor(Palette.accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
+            if store.refreshingIDs.contains(entry.id) {
+                ProgressView().scaleEffect(0.7)
+            } else {
+                Button {
+                    Task { await store.refresh(entry.id) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Palette.accent)
+                        .frame(width: 32, height: 32)
                 }
-                .padding(.vertical, 2)
-                .listRowBackground(Palette.card)
-                .swipeActions(edge: .trailing) {
-                    Button(role: .destructive) {
-                        store.remove(entry.id)
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
-                }
+                .buttonStyle(.plain)
             }
 
             Button {
-                newURL = ""
-                addError = nil
-                showAdd = true
+                alertState = AlertState(
+                    title: "删除配置源",
+                    message: "将删除「\(entry.name)」以及它名下的收藏、观看记录与追剧，操作不可撤销。",
+                    confirmTitle: "删除",
+                    action: { store.remove(entry.id) }
+                )
             } label: {
-                Label("添加配置源", systemImage: "plus.circle.fill")
-                    .foregroundColor(Palette.accent)
+                Image(systemName: "trash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Palette.tertiary)
+                    .frame(width: 30, height: 32)
             }
-            .listRowBackground(Palette.card)
-        } header: {
-            Text("配置源")
-        } footer: {
-            Text("支持 TVBox 标准 JSON（sites / lives / parses / spider）。点按圆形按钮切换当前配置；左滑删除；右侧箭头刷新。")
-                .font(.caption2)
+            .buttonStyle(.plain)
         }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 10)
     }
 
     private func statusLine(_ entry: ConfigEntry) -> String {
         var parts: [String] = []
-        if store.config(entry.id) != nil {
-            let stats = store.config(entry.id)?.stats
-            parts.append("站点 \(stats?.total ?? 0)（可用 \(stats?.playable ?? 0)）")
-            if let config = store.config(entry.id) {
-                parts.append("直播 \(config.lives.count)")
-                parts.append("解析 \(config.parses.count)")
-            }
+        if let config = store.config(entry.id) {
+            let stats = config.stats
+            parts.append("站点 \(stats.total)（可用 \(stats.playable)）")
+            parts.append("直播 \(config.lives.count)")
+            parts.append("解析 \(config.parses.count)")
         } else if store.refreshingIDs.contains(entry.id) {
             parts.append("刷新中…")
         } else {
             parts.append("尚未加载")
         }
         if let updated = entry.updatedAt {
-            parts.append("更新于 \(SettingsView.dateFormatter.string(from: updated))")
+            parts.append("更新于 \(SourcesSettingsView.dateFormatter.string(from: updated))")
         }
         return parts.joined(separator: " · ")
     }
 
-    // MARK: - 引擎覆盖
-
-    @ViewBuilder
-    private var coverageSection: some View {
-        if let entry = store.activeEntry, let config = store.config(entry.id) {
-            let stats = config.stats
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("当前配置：\(entry.name)")
-                        .font(.subheadline)
-                        .foregroundColor(.white)
-                    HStack(spacing: 4) {
-                        StatBox(value: "\(stats.cms)", label: "采集", color: .green)
-                        StatBox(value: "\(stats.js)", label: "JS", color: .blue)
-                        StatBox(value: "\(stats.py)", label: "Python", color: .purple)
-                        StatBox(value: "\(stats.xbpq)", label: "XBPQ", color: .teal)
-                        StatBox(value: "\(stats.unsupported)", label: "需插件", color: .orange)
-                    }
-                    Text("「采集」是苹果 CMS 风格的 JSON 接口（type 0/1/4）；「JS」通过内置 JavaScriptCore 运行 drpy / ESM 蜘蛛；「Python」通过内嵌 CPython 3.13 运行 tvbox-py 契约的 .py 蜘蛛；「XBPQ」是原生 Swift 实现的 csp_XBPQ 规则引擎；其余 Java jar（csp_AppV7、csp_Bili 等）没有对应运行时，会置灰。")
-                        .font(.caption2)
-                        .foregroundColor(Palette.secondary)
-                        .lineSpacing(2)
-                    if let spider = config.spider, !spider.isEmpty {
-                        Text("spider：\(spider)")
-                            .font(.caption2)
-                            .foregroundColor(Palette.tertiary)
-                            .lineLimit(1)
-                    }
+    private func coverageCard(entry: ConfigEntry, config: TVBoxConfig) -> some View {
+        let stats = config.stats
+        return VStack(alignment: .leading, spacing: 12) {
+            GroupLabel(text: "引擎覆盖 · \(entry.name)")
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    StatBox(value: "\(stats.cms)", label: "采集", color: .green)
+                    StatBox(value: "\(stats.js)", label: "JS", color: .blue)
+                    StatBox(value: "\(stats.py)", label: "Python", color: .purple)
+                    StatBox(value: "\(stats.xbpq)", label: "XBPQ", color: .teal)
+                    StatBox(value: "\(stats.unsupported)", label: "需插件", color: .orange)
                 }
-                .padding(.vertical, 4)
-                .listRowBackground(Palette.card)
-            } header: {
-                Text("引擎覆盖")
-            } footer: {
-                Text("每条配置的站点构成不同：tvbox-py 配置以 .py 蜘蛛为主，由内嵌 Python 运行；clun.top 的 csp_XBPQ 站点由原生引擎运行；牛虎配置里仍有大量 Java csp_* 蜘蛛（csp_AppV7、csp_Bili 等），当前版本会置灰。")
-                    .font(.caption2)
-            }
-        }
-    }
-
-    // MARK: - 播放与解析
-
-    private var playSection: some View {
-        Section {
-            if let config = store.activeConfig, !config.parses.isEmpty {
-                Picker("默认解析线路", selection: $preferredParse) {
-                    Text("不指定").tag("")
-                    ForEach(config.parses) { parse in
-                        Text("\(parse.name)（type \(parse.type)）").tag(parse.name)
-                    }
-                }
-                .foregroundColor(.white)
-            } else {
-                Text("当前配置未提供解析线路，非直链播放时将直接网页嗅探")
-                    .font(.caption)
+                Text("「采集」是苹果 CMS 风格的 JSON 接口（type 0/1/4）；「JS」通过内置 JavaScriptCore 运行 drpy / ESM 蜘蛛；「Python」通过内嵌 CPython 3.13 运行 tvbox-py 契约的 .py 蜘蛛；「XBPQ」是原生 Swift 实现的 csp_XBPQ 规则引擎；其余 Java jar（csp_AppV7、csp_Bili 等）没有对应运行时，会置灰。")
+                    .font(.system(size: 12))
                     .foregroundColor(Palette.secondary)
-            }
-        } header: {
-            Text("播放与解析")
-        } footer: {
-            Text("播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路只用于列表里做标记。")
-                .font(.caption2)
-        }
-    }
-
-    // MARK: - 数据
-
-    private var dataSection: some View {
-        Section {
-            Button("清空观看历史（\(store.history.count)）") {
-                store.clearHistory()
-            }
-            .foregroundColor(.orange)
-            .listRowBackground(Palette.card)
-
-            Button("清空收藏（\(store.favorites.count)）") {
-                store.clearFavorites()
-            }
-            .foregroundColor(.orange)
-            .listRowBackground(Palette.card)
-        } header: {
-            Text("本机数据")
-        } footer: {
-            Text("配置缓存、收藏与观看进度仅保存在本机 Application Support 目录，不会上传。")
-                .font(.caption2)
-        }
-    }
-
-    // MARK: - 关于
-
-    private var aboutSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "play.tv.fill").foregroundColor(Palette.accent)
-                    Text("TVBox iOS").font(.subheadline.weight(.semibold)).foregroundColor(.white)
-                    Spacer()
-                    Text("v1.0.0").font(.caption).foregroundColor(Palette.secondary)
+                    .lineSpacing(3)
+                if let spider = config.spider, !spider.isEmpty {
+                    Text("spider：\(spider)")
+                        .font(.system(size: 11))
+                        .foregroundColor(Palette.tertiary)
+                        .lineLimit(1)
                 }
-                Text("一个 SwiftUI 原生播放器客户端：解析 TVBox JSON 配置，内置 CMS 采集接口引擎、drpy（JavaScriptCore）JS 蜘蛛引擎、网页嗅探解析与直播源播放。")
-                    .font(.caption)
-                    .foregroundColor(Palette.secondary)
-                    .lineSpacing(2)
-                Text("本 App 不内置任何影视内容，所有片源均来自你自行添加的配置地址；请确保所使用的内容来源合法合规，并遵守所在地法律法规。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.tertiary)
-                    .lineSpacing(2)
             }
-            .padding(.vertical, 4)
-            .listRowBackground(Palette.card)
-        } header: {
-            Text("关于")
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardStyle(radius: 20)
         }
+        .padding(.top, 6)
     }
-
-    // MARK: - 添加配置
 
     private var addSheet: some View {
         NavigationStack {
-            List {
-                Section {
+            ZStack {
+                Palette.bg.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("配置地址")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(Palette.secondary)
+                        .padding(.horizontal, 4)
                     TextField("https://example.com/tvbox.json", text: $newURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
-                        .foregroundColor(.white)
-                        .listRowBackground(Palette.card)
-                } header: {
-                    Text("配置地址")
-                } footer: {
-                    Text("添加后会立即拉取并校验 JSON 结构；相对路径（如 ./js/xxx.json、./lib/iptv.m3u）会按配置地址自动补全。")
-                        .font(.caption2)
-                }
+                        .foregroundColor(Palette.text)
+                        .padding(.horizontal, 14)
+                        .frame(height: 48)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
 
-                if let addError = addError {
-                    Section {
+                    if let addError = addError {
                         Text(addError)
-                            .font(.footnote)
+                            .font(.system(size: 13))
                             .foregroundColor(Palette.danger)
-                            .listRowBackground(Palette.card)
+                            .padding(.horizontal, 4)
                     }
-                }
 
-                Section {
                     Button {
                         Task { await submitAdd() }
                     } label: {
                         HStack {
-                            Spacer()
                             if adding {
-                                ProgressView().tint(.black)
+                                ProgressView().tint(.white)
                             } else {
-                                Text("拉取并添加").fontWeight(.semibold)
+                                Text("拉取并添加").font(.system(size: 16, weight: .semibold))
                             }
-                            Spacer()
                         }
-                        .padding(.vertical, 4)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Capsule().fill(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Palette.tertiary : Palette.accent))
                     }
+                    .buttonStyle(.plain)
                     .disabled(adding || newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .listRowBackground(Palette.accent)
-                    .foregroundColor(.black)
+
+                    InfoCard(text: "添加后会立即拉取并校验 JSON 结构；相对路径（如 ./js/xxx.json、./lib/iptv.m3u）会按配置地址自动补全。")
+                    Spacer(minLength: 0)
                 }
+                .padding(16)
             }
-            .scrollContentBackground(.hidden)
-            .background(Palette.bg.ignoresSafeArea())
             .navigationTitle("添加配置源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -301,7 +546,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     @MainActor
@@ -315,6 +559,314 @@ struct SettingsView: View {
         } else {
             showAdd = false
             newURL = ""
+        }
+    }
+}
+
+// MARK: - 外观设置
+
+private struct AppearanceSettingsView: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    private var appearanceIndex: Binding<Int> {
+        Binding(
+            get: { AppSettings.Appearance.allCases.firstIndex(of: settings.appearance) ?? 0 },
+            set: { index in
+                let all = AppSettings.Appearance.allCases
+                let safe = min(max(index, 0), all.count - 1)
+                settings.appearance = all[safe]
+            }
+        )
+    }
+
+    private var columnIndex: Binding<Int> {
+        Binding(
+            get: { settings.collectColumns == 2 ? 0 : 1 },
+            set: { settings.collectColumns = $0 == 0 ? 2 : 3 }
+        )
+    }
+
+    private let swatches: [AppSettings.AccentChoice] = AppSettings.AccentChoice.allCases
+
+    var body: some View {
+        SettingsPage("外观设置") {
+            VStack(alignment: .leading, spacing: 10) {
+                GroupLabel(text: "外观模式")
+                SegmentedPill(items: AppSettings.Appearance.allCases.map { $0.label }, selection: appearanceIndex)
+            }
+            .padding(.top, 4)
+
+            VStack(alignment: .leading, spacing: 12) {
+                GroupLabel(text: "主题色")
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+                    ForEach(swatches) { choice in
+                        Button {
+                            settings.accent = choice
+                        } label: {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(hex: choice.hex))
+                                        .frame(width: 46, height: 46)
+                                    if settings.accent == choice {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundColor(.white)
+                                    }
+                                }
+                                .padding(4)
+                                .overlay(Circle().strokeBorder(settings.accent == choice ? Color(hex: choice.hex) : Color.clear, lineWidth: 2))
+                                Text(choice.label)
+                                    .font(.system(size: 12, weight: settings.accent == choice ? .semibold : .regular))
+                                    .foregroundColor(settings.accent == choice ? Palette.text : Palette.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.card))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                GroupLabel(text: "收藏页海报列数")
+                SegmentedPill(items: ["2 列", "3 列"], selection: columnIndex)
+            }
+
+            InfoCard(text: "「外观模式」控制整体深浅色；主题色会应用到按钮、进度条与选中态。修改后首页与记录页会按新设置重新渲染。")
+        }
+    }
+}
+
+// MARK: - 播放设置
+
+private struct PlaybackSettingsView: View {
+    @EnvironmentObject private var store: AppStore
+    @AppStorage("preferredParse") private var preferredParse = ""
+
+    var body: some View {
+        SettingsPage("播放设置") {
+            GroupLabel(text: "默认解析线路")
+            if let config = store.activeConfig, !config.parses.isEmpty {
+                VStack(spacing: 0) {
+                    parseRow(name: "", title: "不指定", subtitle: "每次都手动选择解析方式")
+                    ForEach(Array(config.parses.enumerated()), id: \.element.id) { entry in
+                        Divider().padding(.leading, 44)
+                        parseRow(name: entry.element.name, title: entry.element.name, subtitle: parseTypeLabel(entry.element.type))
+                    }
+                }
+                .cardStyle(radius: 20)
+            } else {
+                InfoCard(text: "当前配置未提供解析线路，非直链播放时将直接进入网页嗅探。")
+            }
+
+            InfoCard(text: "播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会先尝试直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路会在列表里标出「默认」。")
+        }
+    }
+
+    private func parseRow(name: String, title: String, subtitle: String) -> some View {
+        Button {
+            preferredParse = name
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: preferredParse == name ? "largecircle.fill.circle" : "circle")
+                    .foregroundColor(preferredParse == name ? Palette.accent : Palette.tertiary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Palette.text)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundColor(Palette.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func parseTypeLabel(_ type: Int) -> String {
+        switch type {
+        case 0: return "网页解析 · type 0"
+        case 1: return "JSON 接口解析 · type 1"
+        case 2: return "type 2"
+        case 4: return "网页嗅探 · type 4"
+        default: return "type \(type)"
+        }
+    }
+}
+
+// MARK: - 偏好设置
+
+private struct PreferenceSettingsView: View {
+    @EnvironmentObject private var settings: AppSettings
+
+    var body: some View {
+        SettingsPage("偏好设置") {
+            GroupLabel(text: "默认启动页")
+            VStack(spacing: 0) {
+                ForEach(Array(AppSettings.StartTab.allCases.enumerated()), id: \.element.id) { entry in
+                    Button {
+                        settings.startTab = entry.element
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: settings.startTab == entry.element ? "largecircle.fill.circle" : "circle")
+                                .foregroundColor(settings.startTab == entry.element ? Palette.accent : Palette.tertiary)
+                            Text(entry.element.label)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(Palette.text)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if entry.offset < AppSettings.StartTab.allCases.count - 1 {
+                        Divider().padding(.leading, 44)
+                    }
+                }
+            }
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "「默认启动页」决定每次打开 App 时先进入哪个页面：首页、记录、追剧或设置。")
+        }
+    }
+}
+
+// MARK: - 数据管理
+
+private struct DataSettingsView: View {
+    @EnvironmentObject private var store: AppStore
+    @State private var alertState: AlertState?
+    @State private var cacheText = "0B"
+
+    var body: some View {
+        SettingsPage("数据管理") {
+            GroupLabel(text: "本机数据")
+            VStack(spacing: 0) {
+                dataRow(icon: "clock.arrow.circlepath", tint: .blue, title: "清空观看历史", trailing: "\(store.history.count) 条") {
+                    alertState = AlertState(
+                        title: "清空观看历史",
+                        message: "将清空全部 \(store.history.count) 条观看记录与续播进度，操作不可撤销。",
+                        confirmTitle: "清空",
+                        action: { store.clearHistory() }
+                    )
+                }
+                Divider().padding(.leading, 56)
+                dataRow(icon: "heart", tint: .pink, title: "清空收藏", trailing: "\(store.favorites.count) 条") {
+                    alertState = AlertState(
+                        title: "清空收藏",
+                        message: "将清空全部 \(store.favorites.count) 条收藏，操作不可撤销。",
+                        confirmTitle: "清空",
+                        action: { store.clearFavorites() }
+                    )
+                }
+                Divider().padding(.leading, 56)
+                dataRow(icon: "calendar.badge.clock", tint: .orange, title: "清空追剧", trailing: "\(store.follows.count) 部") {
+                    alertState = AlertState(
+                        title: "清空追剧",
+                        message: "将清空全部 \(store.follows.count) 部追剧清单，操作不可撤销。",
+                        confirmTitle: "清空",
+                        action: { store.clearFollows() }
+                    )
+                }
+                Divider().padding(.leading, 56)
+                dataRow(icon: "trash", tint: .gray, title: "清除缓存", trailing: cacheText) {
+                    URLCache.shared.removeAllCachedResponses()
+                    refreshCache()
+                    alertState = AlertState(title: "已清除缓存", message: "已清理图片与网络请求缓存，配置源缓存与观看数据不受影响。")
+                }
+            }
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "配置缓存、观看历史、收藏与追剧数据仅保存在本机 Application Support 目录，不会上传到任何服务器；卸载 App 即会一并清除。")
+        }
+        .alert(item: $alertState) { item in
+            if let confirmTitle = item.confirmTitle, let action = item.action {
+                return Alert(
+                    title: Text(item.title),
+                    message: Text(item.message),
+                    primaryButton: .destructive(Text(confirmTitle)) { action() },
+                    secondaryButton: .cancel(Text("取消"))
+                )
+            }
+            return Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
+        }
+        .onAppear { refreshCache() }
+    }
+
+    private func dataRow(icon: String, tint: Color, title: String, trailing: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(tint)
+                    .frame(width: 32, height: 32)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.14)))
+                Text(title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(Palette.text)
+                Spacer(minLength: 0)
+                Text(trailing)
+                    .font(.system(size: 13))
+                    .foregroundColor(Palette.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @MainActor
+    private func refreshCache() {
+        let bytes = URLCache.shared.currentDiskUsage + URLCache.shared.currentMemoryUsage
+        cacheText = formatBytes(bytes)
+    }
+
+    private func formatBytes(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 { return String(format: "%.1fMB", Double(bytes) / 1048576.0) }
+        if bytes >= 1024 { return String(format: "%.0fKB", Double(bytes) / 1024.0) }
+        return "\(bytes)B"
+    }
+}
+
+// MARK: - 关于
+
+private struct AboutSettingsView: View {
+    private var appVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.0"
+    }
+
+    private var buildNumber: String {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
+    }
+
+    var body: some View {
+        SettingsPage("关于") {
+            VStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 84, height: 84)
+                    Image(systemName: "play.tv.fill")
+                        .font(.system(size: 36, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                Text("TVBox").font(.system(size: 22, weight: .bold)).foregroundColor(Palette.text)
+                Text("版本 \(appVersion)（\(buildNumber)）").font(.system(size: 13)).foregroundColor(Palette.secondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+
+            InfoCard(text: "一个 SwiftUI 原生播放器客户端：解析 TVBox JSON 配置，内置 CMS 采集接口引擎、drpy（JavaScriptCore）JS 蜘蛛引擎、内嵌 CPython 3.13 的 Python 蜘蛛引擎、原生 XBPQ 规则引擎、网页嗅探解析与直播源播放。")
+            InfoCard(text: "界面参考 AVBox（Material 3 / COUI 风格）的布局与交互重做：首页 Hero 推荐、记录（历史与收藏）、追剧、设置四大页签，以及底部悬浮导航与搜索。")
+            InfoCard(text: "本 App 不内置任何影视内容，所有片源均来自你自行添加的配置地址；解析、嗅探与脚本执行能力与通用浏览器 / 运行时类似，请仅用于你有权访问的内容，并遵守所在地法律法规。")
         }
     }
 }

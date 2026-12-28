@@ -1,294 +1,640 @@
 import SwiftUI
 
-enum Route: Hashable {
-    case site(UUID, String)
-    case detail(UUID, String, String)
-}
-
+/// 首页：Hero 大图 + 分类 + 三列海报，顶部玻璃胶囊切换源/站点。
 struct HomeView: View {
     @EnvironmentObject private var store: AppStore
+    var onSearch: (String) -> Void = { _ in }
+    var onOpenSettings: () -> Void = {}
+    var onSelectTab: (AppTab) -> Void = { _ in }
+    var onLive: () -> Void = {}
+
     @State private var path: [Route] = []
+    @State private var showSourceSheet = false
+    @State private var showSiteSheet = false
     @State private var siteFilter = ""
     @State private var alert: AlertMessage?
 
+    @State private var homeSiteKey: String?
+    @State private var categories: [Category] = []
+    @State private var selectedCategory = ""
+    @State private var heroItems: [Vod] = []
+    @State private var items: [Vod] = []
+    @State private var loading = false
+    @State private var gridLoading = false
+    @State private var errorText: String?
+    @State private var heroIndex = 0
+    @State private var reloadTick = 0
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+    private let heroTimer = Timer.publish(every: 4.5, on: .main, in: .common).autoconnect()
+
+    // MARK: - 派生状态
+
+    private var configID: UUID? { store.activeEntry?.id }
+
+    private var playableSites: [Site] {
+        (store.activeConfig?.sites ?? []).filter { $0.isPlayable }
+    }
+
+    private var homeSite: Site? {
+        guard let key = homeSiteKey else { return nil }
+        return playableSites.first { $0.key == key }
+    }
+
+    private var configSignature: String {
+        let entry = store.activeEntry
+        return "\(entry?.id.uuidString ?? "none")|\(entry?.raw?.count ?? 0)"
+    }
+
+    private var taskKey: String { "\(configSignature)|\(reloadTick)" }
+
+    private var hero: Vod? {
+        guard !heroItems.isEmpty else { return nil }
+        return heroItems[heroIndex % heroItems.count]
+    }
+
+    private var sheetSites: [Site] {
+        let all = store.activeConfig?.sites ?? []
+        let keyword = siteFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if keyword.isEmpty { return all }
+        return all.filter { $0.name.lowercased().contains(keyword) || $0.key.lowercased().contains(keyword) }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    configBar
-                    if let entry = store.activeEntry, let config = store.config(entry.id) {
-                        if !store.history.isEmpty { historyRail }
-                        if !store.favorites.isEmpty { favoritesRail }
-                        siteSection(config: config, configID: entry.id)
-                    } else if store.activeEntry == nil {
-                        NoteView(icon: "tray", title: "还没有配置源", message: "请到「设置」里添加 TVBox JSON 配置地址")
-                            .padding(.top, 80)
-                    } else {
-                        loadingState
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
+            ZStack(alignment: .top) {
+                Palette.bg.ignoresSafeArea()
+                pageContent
+                topBar
             }
-            .background(Palette.bg.ignoresSafeArea())
-            .navigationTitle("TVBox")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task {
-                            if let id = store.activeEntry?.id { await store.refresh(id) }
-                        }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").foregroundColor(Palette.accent)
-                    }
-                }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                FloatingNavBar(current: .home, onSelect: onSelectTab, onLive: onLive, onSearch: { onSearch("") })
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
             }
-            .navigationDestination(for: Route.self) { route in
-                destination(for: route)
-            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { RouteDestinationView(route: $0) }
             .alert(item: $alert) { item in
                 Alert(title: Text("提示"), message: Text(item.text), dismissButton: .default(Text("好")))
             }
+            .sheet(isPresented: $showSourceSheet) { sourceSheet }
+            .sheet(isPresented: $showSiteSheet) { siteSheet }
+            .task(id: taskKey) { await prepareAndLoad() }
+            .onReceive(heroTimer) { _ in
+                guard heroItems.count > 1 else { return }
+                withAnimation(.easeInOut(duration: 0.6)) {
+                    heroIndex = (heroIndex + 1) % heroItems.count
+                }
+            }
         }
     }
+
+    // MARK: - 页面主体
 
     @ViewBuilder
-    private func destination(for route: Route) -> some View {
-        switch route {
-        case .site(let configID, let key):
-            if let config = store.config(configID), let site = config.sites.first(where: { $0.key == key }) {
-                SiteView(configID: configID, site: site)
-            } else {
-                missingView
-            }
-        case .detail(let configID, let key, let vodID):
-            if let config = store.config(configID), let site = config.sites.first(where: { $0.key == key }) {
-                DetailView(configID: configID, site: site, vodID: vodID)
-            } else {
-                missingView
-            }
-        }
-    }
-
-    private var missingView: some View {
-        NoteView(icon: "questionmark.folder", title: "内容不存在", message: "配置源可能已被删除或刷新，请返回重试")
-            .background(Palette.bg.ignoresSafeArea())
-    }
-
-    // MARK: - 顶部配置栏
-
-    private var configBar: some View {
-        HStack(spacing: 10) {
-            Menu {
-                ForEach(store.entries) { entry in
-                    Button {
-                        store.setActive(entry.id)
-                    } label: {
-                        Label(entry.name, systemImage: entry.id == store.activeEntry?.id ? "checkmark.circle.fill" : "circle")
+    private var pageContent: some View {
+        if store.entries.isEmpty || store.activeEntry == nil {
+            NoteView(
+                icon: "tray",
+                title: "还没有配置源",
+                message: "到「设置 → 点播」里添加 TVBox JSON 配置地址",
+                actionTitle: "去设置",
+                action: onOpenSettings
+            )
+        } else {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    heroSection
+                    if loading, items.isEmpty {
+                        ProgressView("正在加载首页…")
+                            .tint(Palette.accent)
+                            .padding(.top, 36)
+                    } else if let errorText = errorText, items.isEmpty {
+                        NoteView(
+                            icon: "wifi.exclamationmark",
+                            title: "首页加载失败",
+                            message: errorText,
+                            actionTitle: "重试",
+                            action: { reloadTick += 1 }
+                        )
+                        .padding(.top, 12)
+                    } else if hero == nil, items.isEmpty {
+                        NoteView(
+                            icon: "sparkles.tv",
+                            title: "这个站点没有推荐内容",
+                            message: "可以在左上角切换站点，或到「设置 → 点播」管理配置源",
+                            actionTitle: "选择站点",
+                            action: { showSourceSheet = true }
+                        )
+                        .padding(.top, 12)
+                    } else {
+                        contentBelowHero
                     }
+                    Color.clear.frame(height: 16)
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.stack.3d.up.fill").foregroundColor(Palette.accent)
-                    Text(store.activeEntry?.name ?? "选择配置")
-                        .font(.subheadline.weight(.semibold))
+            }
+            .ignoresSafeArea(edges: .top)
+            .refreshable { await refreshAll() }
+        }
+    }
+
+    private var heroSection: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                if let hero = hero {
+                    RemoteImage(url: hero.pic)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 440)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [Palette.cardHi, Palette.bg],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 440)
+                }
+            }
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.32), location: 0.0),
+                    .init(color: Color.black.opacity(0.0), location: 0.34),
+                    .init(color: Palette.bg.opacity(0.0), location: 0.54),
+                    .init(color: Palette.bg.opacity(0.94), location: 0.87),
+                    .init(color: Palette.bg, location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 440)
+
+            VStack(spacing: 10) {
+                if let hero = hero {
+                    Text(hero.name)
+                        .font(.system(size: 32, weight: .heavy, design: .rounded))
                         .foregroundColor(.white)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2).foregroundColor(Palette.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 28)
+                        .shadow(color: Color.black.opacity(0.45), radius: 12, y: 4)
+                    heroDots
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Palette.card)
-                .clipShape(Capsule())
             }
-            Spacer(minLength: 0)
-            if let entry = store.activeEntry, let config = store.config(entry.id) {
-                let stats = config.stats
-                Text("可用 \(stats.playable)/\(stats.total)")
-                    .font(.caption)
-                    .foregroundColor(stats.playable > 0 ? Palette.secondary : Palette.accent)
+            .padding(.bottom, 18)
+        }
+        .frame(height: 440)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let hero = hero { openDetail(hero) }
+        }
+    }
+
+    private var heroDots: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<max(heroItems.count, 1), id: \.self) { index in
+                Capsule()
+                    .fill(index == heroIndex % max(heroItems.count, 1) ? Color.white.opacity(0.95) : Color.white.opacity(0.45))
+                    .frame(width: index == heroIndex % max(heroItems.count, 1) ? 18 : 6, height: 6)
             }
         }
     }
 
-    private var loadingState: some View {
-        let entryID = store.activeEntry?.id ?? UUID()
-        let isRefreshing = store.refreshingIDs.contains(entryID)
-        let hasRaw = (store.activeEntry?.raw?.isEmpty == false)
-        let showSpinner = isRefreshing || (!hasRaw && store.lastError == nil)
-        return VStack(spacing: 14) {
-            if showSpinner {
-                ProgressView("正在加载配置…").tint(Palette.accent).padding(.top, 90)
-            } else {
-                NoteView(icon: "exclamationmark.triangle", title: "配置加载失败", message: store.lastError ?? "请检查网络后重试")
-                    .padding(.top, 50)
-                Button("重新加载") {
-                    if let id = store.activeEntry?.id { Task { await store.refresh(id) } }
+    private var contentBelowHero: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if categories.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(categories) { category in
+                            Button {
+                                Task { await selectCategory(category.id) }
+                            } label: {
+                                Chip(title: category.name, selected: category.id == selectedCategory)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Palette.accent)
+                .padding(.top, -4)
             }
+
+            HStack(alignment: .firstTextBaseline) {
+                Text(sectionTitleText)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundColor(Palette.text)
+                Spacer()
+                if gridLoading {
+                    ProgressView().scaleEffect(0.7)
+                }
+            }
+            .padding(.horizontal, 16)
+
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(items) { vod in
+                    Button {
+                        openDetail(vod)
+                    } label: {
+                        PosterCard(vod: vod)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity)
     }
 
-    // MARK: - 继续观看
+    private var sectionTitleText: String {
+        if let match = categories.first(where: { $0.id == selectedCategory }), !match.name.isEmpty {
+            return "推荐 · \(match.name)"
+        }
+        return "推荐"
+    }
 
-    private var historyRail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "继续观看")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(Array(store.history.prefix(12))) { item in
-                        Button {
-                            openFromHistory(item)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Color.clear
-                                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                                    .frame(width: 150)
-                                    .overlay(RemoteImage(url: item.pic))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(alignment: .bottom) {
-                                        if item.duration > 0 {
-                                            GeometryReader { geo in
-                                                ZStack(alignment: .leading) {
-                                                    Capsule().fill(Color.white.opacity(0.25))
-                                                    Capsule().fill(Palette.accent)
-                                                        .frame(width: geo.size.width * CGFloat(min(max(item.position / item.duration, 0), 1)))
-                                                }
-                                            }
-                                            .frame(height: 3)
-                                            .padding(.horizontal, 6)
-                                            .padding(.bottom, 5)
-                                        }
-                                    }
-                                Text(item.name)
-                                    .font(.footnote)
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                    .frame(width: 150, alignment: .leading)
-                                Text("看到 \(item.episodeName)")
-                                    .font(.caption2)
-                                    .foregroundColor(Palette.secondary)
-                                    .lineLimit(1)
-                                    .frame(width: 150, alignment: .leading)
+    // MARK: - 顶栏
+
+    @ViewBuilder
+    private var topBar: some View {
+        if let entry = store.activeEntry {
+            HStack(spacing: 8) {
+                Button {
+                    showSourceSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Palette.accent)
+                        Text("\(homeSite?.name ?? entry.name) · 首页")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(Palette.text)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(Palette.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+                    .glassCapsule()
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                GlassCircleButton(systemName: "square.grid.2x2.fill") { showSiteSheet = true }
+                GlassCircleButton(systemName: "arrow.clockwise") { Task { await refreshAll() } }
+                GlassCircleButton(systemName: "magnifyingglass") { onSearch("") }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+        }
+    }
+
+    // MARK: - 源 / 站点切换面板
+
+    private var sourceSheet: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("配置源")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Palette.secondary)
+                        .padding(.horizontal, 4)
+                    VStack(spacing: 0) {
+                        ForEach(Array(store.entries.enumerated()), id: \.element.id) { entry in
+                            configRow(entry.element)
+                            if entry.offset < store.entries.count - 1 {
+                                Divider().padding(.leading, 44)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
-                }
-            }
-        }
-    }
+                    .cardStyle(radius: 18)
 
-    private func openFromHistory(_ item: HistoryItem) {
-        guard store.config(item.configID) != nil,
-              let site = store.site(configID: item.configID, key: item.siteKey),
-              site.isPlayable else {
-            alert = AlertMessage(text: "该记录所属的配置或站点已不存在，请先在设置中恢复配置源")
-            return
-        }
-        path.append(.detail(item.configID, item.siteKey, item.vodID))
-    }
-
-    // MARK: - 收藏
-
-    private var favoritesRail: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "我的收藏")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(Array(store.favorites.prefix(15))) { item in
-                        Button {
-                            openFavorite(item)
-                        } label: {
-                            PosterCard(vod: Vod(id: item.vodID, name: item.name, pic: item.pic, remarks: item.remarks, typeName: "", year: ""))
-                                .frame(width: 96)
+                    if !playableSites.isEmpty {
+                        Text("首页站点（共 \(playableSites.count) 个可用）")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Palette.secondary)
+                            .padding(.horizontal, 4)
+                            .padding(.top, 4)
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(playableSites.enumerated()), id: \.element.id) { entry in
+                                Button {
+                                    switchHomeSite(entry.element)
+                                } label: {
+                                    sitePickRow(entry.element)
+                                }
+                                .buttonStyle(.plain)
+                                if entry.offset < playableSites.count - 1 {
+                                    Divider().padding(.leading, 44)
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .cardStyle(radius: 18)
                     }
+                }
+                .padding(16)
+            }
+            .background(Palette.bg.ignoresSafeArea())
+            .navigationTitle("切换源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showSourceSheet = false }
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
-    private func openFavorite(_ item: FavoriteItem) {
-        guard store.config(item.configID) != nil,
-              let site = store.site(configID: item.configID, key: item.siteKey),
-              site.isPlayable else {
-            alert = AlertMessage(text: "该收藏所属的配置或站点已不存在")
-            return
+    private func configRow(_ entry: ConfigEntry) -> some View {
+        Button {
+            switchConfig(entry)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: entry.id == store.activeEntry?.id ? "largecircle.fill.circle" : "circle")
+                    .foregroundColor(entry.id == store.activeEntry?.id ? Palette.accent : Palette.tertiary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.name)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(1)
+                    Text(statusLine(entry))
+                        .font(.system(size: 11))
+                        .foregroundColor(Palette.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
         }
-        path.append(.detail(item.configID, item.siteKey, item.vodID))
+        .buttonStyle(.plain)
     }
 
-    // MARK: - 站点列表
+    private func statusLine(_ entry: ConfigEntry) -> String {
+        if let config = store.config(entry.id) {
+            let stats = config.stats
+            return "站点 \(stats.total) · 可用 \(stats.playable) · 直播 \(config.lives.count)"
+        }
+        if store.refreshingIDs.contains(entry.id) {
+            return "正在加载…"
+        }
+        return entry.url
+    }
 
-    private func siteSection(config: TVBoxConfig, configID: UUID) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                SectionHeader(title: "站点")
-                Spacer()
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease").font(.caption).foregroundColor(Palette.secondary)
+    private func sitePickRow(_ site: Site) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: site.key == homeSiteKey ? "checkmark.circle.fill" : "circle")
+                .foregroundColor(site.key == homeSiteKey ? Palette.accent : Palette.tertiary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(site.name)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundColor(Palette.text)
+                    .lineLimit(1)
+                Text(kindLabel(site))
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private func kindLabel(_ site: Site) -> String {
+        switch site.kind {
+        case .cms: return "采集接口"
+        case .js: return "JS 引擎"
+        case .py: return "Python 蜘蛛"
+        case .xbpq: return "XBPQ 规则"
+        case .unsupported(let reason): return reason
+        }
+    }
+
+    private var siteSheet: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
                     TextField("筛选站点", text: $siteFilter)
-                        .font(.footnote)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .frame(width: 120)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Palette.card)
-                .clipShape(Capsule())
-            }
-
-            let sites = filteredSites(config)
-            if sites.isEmpty {
-                Text("没有匹配的站点").font(.footnote).foregroundColor(Palette.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 20)
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 106), spacing: 8)], spacing: 8) {
-                    ForEach(sites) { site in
+                        .foregroundColor(Palette.text)
+                    if !siteFilter.isEmpty {
                         Button {
-                            tapSite(site, configID: configID)
+                            siteFilter = ""
                         } label: {
-                            SiteTile(site: site)
+                            Image(systemName: "xmark.circle.fill").foregroundColor(Palette.tertiary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-            }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Capsule().fill(Palette.card))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
 
-            if config.stats.playable == 0 {
-                Text("该配置的站点全部依赖 Java 蜘蛛（csp_*）等尚未内置的运行时，当前版本无法直接播放。可以切换到其他配置源，或把配置里的采集接口、JS / Python / XBPQ 站点单独整理成新配置。")
-                    .font(.caption)
-                    .foregroundColor(Palette.secondary)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Palette.card.opacity(0.7))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            } else if config.stats.unsupported > 0 {
-                Text("彩色站点由内置引擎运行（采集接口 / JS / Python / XBPQ 规则）；灰色站点需要其他 Java 插件（csp_* 等），点按可查看原因。")
-                    .font(.caption2)
-                    .foregroundColor(Palette.tertiary)
+                ScrollView(showsIndicators: false) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 8)], spacing: 8) {
+                        ForEach(sheetSites) { site in
+                            Button {
+                                tapSite(site)
+                            } label: {
+                                SiteTile(site: site)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                }
+            }
+            .background(Palette.bg.ignoresSafeArea())
+            .navigationTitle("全部站点")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { showSiteSheet = false }
+                }
             }
         }
     }
 
-    private func filteredSites(_ config: TVBoxConfig) -> [Site] {
-        let keyword = siteFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if keyword.isEmpty { return config.sites }
-        return config.sites.filter { $0.name.lowercased().contains(keyword) || $0.key.lowercased().contains(keyword) }
+    // MARK: - 数据加载
+
+    private func resolveHomeSite() -> Site? {
+        let sites = playableSites
+        guard !sites.isEmpty else { return nil }
+        if let key = homeSiteKey, let match = sites.first(where: { $0.key == key }) {
+            return match
+        }
+        if let id = configID,
+           let saved = UserDefaults.standard.string(forKey: "home.site.\(id.uuidString)"),
+           let match = sites.first(where: { $0.key == saved }) {
+            return match
+        }
+        return sites.first(where: { $0.kind == .cms })
+            ?? sites.first(where: { $0.kind == .xbpq })
+            ?? sites.first(where: { $0.kind == .js })
+            ?? sites.first
     }
 
-    private func tapSite(_ site: Site, configID: UUID) {
+    @MainActor
+    private func prepareAndLoad() async {
+        guard let entry = store.activeEntry else {
+            homeSiteKey = nil
+            categories = []
+            items = []
+            heroItems = []
+            loading = false
+            errorText = nil
+            return
+        }
+        if store.config(entry.id) == nil, entry.raw == nil, !store.refreshingIDs.contains(entry.id) {
+            await store.refresh(entry.id)
+        }
+        guard let site = resolveHomeSite(), let config = store.config(entry.id) else {
+            if store.refreshingIDs.contains(entry.id) || store.config(entry.id) == nil {
+                loading = true
+                errorText = nil
+            } else {
+                loading = false
+                errorText = "当前配置没有可用的站点"
+            }
+            categories = []
+            items = []
+            heroItems = []
+            return
+        }
+        homeSiteKey = site.key
+        await load(site: site, configID: entry.id, config: config, resetCategory: true)
+    }
+
+    @MainActor
+    private func load(site: Site, configID: UUID, config: TVBoxConfig, resetCategory: Bool) async {
+        guard let engine = Engines.engine(for: site) else {
+            loading = false
+            errorText = site.unsupportedReason ?? "该站点暂不支持"
+            return
+        }
+        let context = EngineContext(site: site, config: config, configURL: config.sourceURL)
+        loading = true
+        errorText = nil
+        do {
+            let home = try await engine.home(context)
+            if Task.isCancelled { return }
+            categories = home.categories
+            var tid = selectedCategory
+            if resetCategory || !categories.contains(where: { $0.id == tid }) {
+                tid = categories.first?.id ?? ""
+            }
+            selectedCategory = tid
+            let list = try await engine.category(context, tid: tid, page: 1, filters: [:])
+            if Task.isCancelled { return }
+            applyList(list.items, resetHero: resetCategory)
+            loading = false
+        } catch {
+            if Task.isCancelled { return }
+            loading = false
+            if items.isEmpty {
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor
+    private func applyList(_ list: [Vod], resetHero: Bool) {
+        items = list
+        if resetHero || heroItems.isEmpty {
+            heroItems = Array(list.prefix(5))
+            heroIndex = 0
+        }
+    }
+
+    @MainActor
+    private func selectCategory(_ id: String) async {
+        guard id != selectedCategory,
+              let entry = store.activeEntry,
+              let site = homeSite,
+              let config = store.config(entry.id),
+              let engine = Engines.engine(for: site) else { return }
+        selectedCategory = id
+        gridLoading = true
+        let context = EngineContext(site: site, config: config, configURL: config.sourceURL)
+        do {
+            let list = try await engine.category(context, tid: id, page: 1, filters: [:])
+            if Task.isCancelled { return }
+            applyList(list.items, resetHero: false)
+        } catch {
+            if !Task.isCancelled {
+                alert = AlertMessage(text: "加载分类失败：\(error.localizedDescription)")
+            }
+        }
+        gridLoading = false
+    }
+
+    @MainActor
+    private func refreshAll() async {
+        guard let id = configID else { return }
+        await store.refresh(id)
+        reloadTick += 1
+    }
+
+    @MainActor
+    private func switchHomeSite(_ site: Site) {
+        guard let id = configID else { return }
+        showSourceSheet = false
+        guard site.key != homeSiteKey else { return }
+        homeSiteKey = site.key
+        UserDefaults.standard.set(site.key, forKey: "home.site.\(id.uuidString)")
+        categories = []
+        selectedCategory = ""
+        heroItems = []
+        items = []
+        heroIndex = 0
+        guard let config = store.config(id) else { return }
+        Task { await load(site: site, configID: id, config: config, resetCategory: true) }
+    }
+
+    @MainActor
+    private func switchConfig(_ entry: ConfigEntry) {
+        showSourceSheet = false
+        guard entry.id != store.activeID else { return }
+        store.setActive(entry.id)
+        homeSiteKey = nil
+        categories = []
+        selectedCategory = ""
+        heroItems = []
+        items = []
+        errorText = nil
+        if store.config(entry.id) == nil, entry.raw == nil {
+            Task {
+                await store.refresh(entry.id)
+                reloadTick += 1
+            }
+        }
+    }
+
+    // MARK: - 导航
+
+    private func openDetail(_ vod: Vod) {
+        guard let id = configID, let site = homeSite else { return }
+        path.append(.detail(id, site.key, vod.id))
+    }
+
+    private func tapSite(_ site: Site) {
+        showSiteSheet = false
         if site.isPlayable {
-            path.append(.site(configID, site.key))
+            if let id = configID { path.append(.site(id, site.key)) }
         } else {
             alert = AlertMessage(text: "「\(site.name)」暂不支持：\(site.unsupportedReason ?? "需要外部插件")。\n\niOS 端没有内置 JVM，csp_* 等 Java 蜘蛛无法直接运行。")
         }

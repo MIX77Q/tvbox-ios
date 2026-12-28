@@ -3,12 +3,14 @@ import SwiftUI
 @main
 struct TVBoxApp: App {
     @StateObject private var store = AppStore.shared
+    @StateObject private var settings = AppSettings.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
+                .environmentObject(settings)
+                .preferredColorScheme(settings.appearance.colorScheme)
         }
     }
 }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LiveView: View {
     @EnvironmentObject private var store: AppStore
+    var onClose: (() -> Void)? = nil
     @State private var liveIndex = 0
     @State private var channels: [LiveChannel] = []
     @State private var loading = false
@@ -19,20 +20,34 @@ struct LiveView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if lives.isEmpty {
-                    NoteView(icon: "tv", title: "当前配置没有直播源", message: "切换到其他配置源，或在设置里刷新配置后重试")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    VStack(spacing: 0) {
-                        sourceBar
-                        content
+            ZStack {
+                Palette.bg.ignoresSafeArea()
+                Group {
+                    if lives.isEmpty {
+                        NoteView(icon: "tv", title: "当前配置没有直播源", message: "切换到其他配置源，或在设置里刷新配置后重试", actionTitle: onClose == nil ? nil : "返回", action: onClose)
+                    } else {
+                        VStack(spacing: 0) {
+                            sourceBar
+                            content
+                        }
                     }
                 }
             }
-            .background(Palette.bg.ignoresSafeArea())
             .navigationTitle("直播")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let onClose = onClose {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onClose) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                Text("返回")
+                            }
+                            .foregroundColor(Palette.text)
+                        }
+                    }
+                }
+            }
             .task(id: loadKey) {
                 await loadPlaylist()
             }
@@ -85,8 +100,8 @@ struct LiveView: View {
                     ForEach(Array(grouped.enumerated()), id: \.offset) { entry in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(entry.element.group)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundColor(.white)
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(Palette.text)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
                                 ForEach(entry.element.items) { channel in
                                     Button {
@@ -98,9 +113,9 @@ struct LiveView: View {
                                             .padding(.vertical, 9)
                                             .padding(.horizontal, 6)
                                             .frame(maxWidth: .infinity)
-                                            .background(Palette.card)
-                                            .foregroundColor(.white.opacity(0.92))
-                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card))
+                                            .foregroundColor(Palette.text)
+                                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
                                     }
                                     .buttonStyle(.plain)
                                 }

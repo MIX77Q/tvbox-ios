@@ -8,66 +8,105 @@ struct SearchSection: Identifiable {
     let items: [Vod]
 }
 
+/// 聚合搜索页：既作为底栏搜索按钮的全屏页，也可带初始关键词进入（详情页「换源」）。
 struct SearchView: View {
     @EnvironmentObject private var store: AppStore
-    @State private var keyword = ""
+    var initialQuery: String = ""
+    var onClose: (() -> Void)? = nil
+
+    @State private var keyword: String
     @State private var results: [SearchSection] = []
     @State private var searching = false
     @State private var searched = false
     @State private var doneCount = 0
     @State private var totalCount = 0
     @State private var message: String?
+    @State private var didAutoSearch = false
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                searchBar
-                content
-            }
-            .background(Palette.bg.ignoresSafeArea())
-            .navigationTitle("搜索")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
-            TextField("输入片名，跨站点聚合搜索", text: $keyword)
-                .textFieldStyle(.plain)
-                .foregroundColor(.white)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                .onSubmit {
-                    Task { await search() }
-                }
-            if !keyword.isEmpty {
-                Button {
-                    keyword = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(Palette.secondary)
-                }
-            }
-            Button("搜索") {
-                Task { await search() }
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundColor(canSearch ? Palette.accent : Palette.tertiary)
-            .disabled(!canSearch)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Palette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+    init(initialQuery: String = "", onClose: (() -> Void)? = nil) {
+        self.initialQuery = initialQuery
+        self.onClose = onClose
+        _keyword = State(initialValue: initialQuery)
     }
 
     private var canSearch: Bool {
         !searching && !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Palette.bg.ignoresSafeArea()
+                VStack(spacing: 0) {
+                    topArea
+                    content
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .task {
+                if !didAutoSearch, !initialQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    didAutoSearch = true
+                    await search()
+                }
+            }
+        }
+    }
+
+    // MARK: - 顶栏
+
+    private var topArea: some View {
+        HStack(spacing: 10) {
+            if let onClose = onClose {
+                Button {
+                    onClose()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Palette.text)
+                        .frame(width: 42, height: 42)
+                        .glassCapsule()
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
+                TextField("输入片名，跨站点聚合搜索", text: $keyword)
+                    .foregroundColor(Palette.text)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        Task { await search() }
+                    }
+                if !keyword.isEmpty {
+                    Button {
+                        keyword = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(Palette.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .background(Capsule().fill(Palette.card))
+            .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
+
+            Button("搜索") {
+                Task { await search() }
+            }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(canSearch ? Palette.accent : Palette.tertiary)
+            .disabled(!canSearch)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - 内容
 
     @ViewBuilder
     private var content: some View {
@@ -86,7 +125,7 @@ struct SearchView: View {
                 message: searched ? (message ?? "换个关键词试试，或切换到其他配置源") : "将在当前配置中所有可用且支持搜索的站点里同时查找"
             )
         } else {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if searching {
                         HStack(spacing: 8) {
@@ -95,19 +134,22 @@ struct SearchView: View {
                                 .font(.caption)
                                 .foregroundColor(Palette.secondary)
                         }
+                        .padding(.horizontal, 16)
                     }
                     ForEach(results) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 6) {
                                 Text(section.siteName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(.white)
+                                    .font(.system(size: 17, weight: .bold))
+                                    .foregroundColor(Palette.text)
                                     .lineLimit(1)
                                 Text("\(section.items.count) 条")
-                                    .font(.caption2)
+                                    .font(.system(size: 12))
                                     .foregroundColor(Palette.tertiary)
                             }
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 16) {
+                            .padding(.horizontal, 16)
+
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 16) {
                                 ForEach(section.items) { vod in
                                     NavigationLink {
                                         DetailView(configID: section.configID, site: section.site, vodID: vod.id, preset: vod)
@@ -117,16 +159,18 @@ struct SearchView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
+                            .padding(.horizontal, 16)
                         }
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
+                .padding(.top, 8)
                 .padding(.bottom, 30)
             }
             .scrollDismissesKeyboard(.immediately)
         }
     }
+
+    // MARK: - 搜索
 
     @MainActor
     private func search() async {

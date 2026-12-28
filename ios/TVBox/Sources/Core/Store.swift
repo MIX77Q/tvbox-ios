@@ -37,11 +37,28 @@ struct HistoryItem: Codable, Identifiable, Hashable {
     var date: Date
 }
 
+/// 追剧条目：记录更新排期（星期 1=周一…7=周日，小时 0-23）。
+struct FollowItem: Codable, Identifiable, Hashable {
+    var id: String
+    var configID: UUID
+    var siteKey: String
+    var siteName: String
+    var vodID: String
+    var name: String
+    var pic: String
+    var remarks: String
+    var updateDays: [Int]
+    var updateHour: Int
+    var addedAt: Date
+}
+
 private struct PersistedState: Codable {
     var entries: [ConfigEntry] = []
     var activeID: UUID?
     var favorites: [FavoriteItem] = []
     var history: [HistoryItem] = []
+    /// 旧版本存档没有这个字段，用可选类型兼容
+    var follows: [FollowItem]? = nil
 }
 
 @MainActor
@@ -59,6 +76,7 @@ final class AppStore: ObservableObject {
     @Published var activeID: UUID?
     @Published var favorites: [FavoriteItem] = []
     @Published var history: [HistoryItem] = []
+    @Published var follows: [FollowItem] = []
     @Published var refreshingIDs: Set<UUID> = []
     @Published var lastError: String?
 
@@ -84,6 +102,7 @@ final class AppStore: ObservableObject {
             activeID = state.activeID ?? state.entries.first?.id
             favorites = state.favorites
             history = state.history
+            follows = state.follows ?? []
             for entry in entries {
                 if let raw = entry.raw, let url = URL(string: entry.url) {
                     configs[entry.id] = TVBoxConfig(raw: raw, sourceURL: url)
@@ -97,7 +116,7 @@ final class AppStore: ObservableObject {
     }
 
     private func save() {
-        let state = PersistedState(entries: entries, activeID: activeID, favorites: favorites, history: history)
+        let state = PersistedState(entries: entries, activeID: activeID, favorites: favorites, history: history, follows: follows)
         do {
             try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(state)
@@ -196,6 +215,7 @@ final class AppStore: ObservableObject {
         configs[id] = nil
         favorites.removeAll { $0.configID == id }
         history.removeAll { $0.configID == id }
+        follows.removeAll { $0.configID == id }
         if activeID == id { activeID = entries.first?.id }
         save()
     }
@@ -219,6 +239,11 @@ final class AppStore: ObservableObject {
             let item = FavoriteItem(id: fid, configID: configID, siteKey: siteKey, vodID: vod.id, name: vod.name, pic: vod.pic, remarks: vod.remarks, date: Date())
             favorites.insert(item, at: 0)
         }
+        save()
+    }
+
+    func removeFavorites(ids: Set<String>) {
+        favorites.removeAll { ids.contains($0.id) }
         save()
     }
 
@@ -248,6 +273,53 @@ final class AppStore: ObservableObject {
 
     func clearHistory() {
         history.removeAll()
+        save()
+    }
+
+    // MARK: - 追剧
+
+    func followID(configID: UUID, siteKey: String, vodID: String) -> String {
+        "\(configID.uuidString)|\(siteKey)|\(vodID)"
+    }
+
+    func followItem(configID: UUID, siteKey: String, vodID: String) -> FollowItem? {
+        let fid = followID(configID: configID, siteKey: siteKey, vodID: vodID)
+        return follows.first { $0.id == fid }
+    }
+
+    func saveFollow(configID: UUID, site: Site, vod: Vod, days: [Int], hour: Int) {
+        let fid = followID(configID: configID, siteKey: site.key, vodID: vod.id)
+        follows.removeAll { $0.id == fid }
+        let cleanDays = Array(Set(days.filter { $0 >= 1 && $0 <= 7 })).sorted()
+        let item = FollowItem(
+            id: fid,
+            configID: configID,
+            siteKey: site.key,
+            siteName: site.name,
+            vodID: vod.id,
+            name: vod.name,
+            pic: vod.pic,
+            remarks: vod.remarks,
+            updateDays: cleanDays,
+            updateHour: min(23, max(0, hour)),
+            addedAt: Date()
+        )
+        follows.insert(item, at: 0)
+        save()
+    }
+
+    func removeFollow(id: String) {
+        follows.removeAll { $0.id == id }
+        save()
+    }
+
+    func removeFollows(ids: Set<String>) {
+        follows.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    func clearFollows() {
+        follows.removeAll()
         save()
     }
 }

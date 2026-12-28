@@ -1,19 +1,83 @@
 import SwiftUI
 import UIKit
 
+// MARK: - 调色板（浅色为主、随系统深浅色自适应）
+
 enum Palette {
-    static let bg = Color(red: 0.055, green: 0.065, blue: 0.085)
-    static let card = Color(red: 0.115, green: 0.13, blue: 0.165)
-    static let cardHi = Color(red: 0.17, green: 0.19, blue: 0.24)
-    static let accent = Color(red: 0.98, green: 0.62, blue: 0.16)
-    static let danger = Color(red: 0.95, green: 0.42, blue: 0.36)
-    static let secondary = Color.white.opacity(0.6)
-    static let tertiary = Color.white.opacity(0.38)
+    static let bg = Color.adaptive(light: 0xF2F3F7, dark: 0x0F1116)
+    static let card = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1E25)
+    static let cardHi = Color.adaptive(light: 0xE8EBF1, dark: 0x272B33)
+    static let text = Color.adaptive(light: 0x14161B, dark: 0xF3F4F6)
+    static let secondary = Color.adaptive(light: 0x6B7280, dark: 0x9BA3AF)
+    static let tertiary = Color.adaptive(light: 0x9CA3AF, dark: 0x6B7280)
+    static let danger = Color.adaptive(light: 0xE5484D, dark: 0xFF6369)
+    static var accent: Color { Color(hex: AppSettings.storedAccentHex) }
+    static let stroke = Color.adaptive(light: 0xDCE1EA, dark: 0x313641)
 }
 
 struct AlertMessage: Identifiable {
     let id = UUID()
     let text: String
+}
+
+// MARK: - 小工具
+
+/// 把 remarks 里形如 `8.6` / `9` 的评分取出来，用于海报角标。
+func ratingOf(_ remarks: String) -> String? {
+    let value = remarks.trimmingCharacters(in: .whitespaces)
+    guard !value.isEmpty, value.count <= 4, Double(value) != nil else { return nil }
+    return value
+}
+
+func progressPercent(position: Double, duration: Double) -> Int {
+    guard duration > 1, position > 0 else { return 0 }
+    return min(100, max(1, Int((position / duration * 100).rounded())))
+}
+
+func relativeTimeText(_ date: Date) -> String {
+    let seconds = Date().timeIntervalSince(date)
+    if seconds < 60 { return "刚刚" }
+    if seconds < 3600 { return "\(Int(seconds / 60)) 分钟前" }
+    if seconds < 86400 { return "\(Int(seconds / 3600)) 小时前" }
+    if seconds < 172800 { return "昨天" }
+    let formatter = DateFormatter()
+    formatter.dateFormat = "M月d日"
+    return formatter.string(from: date)
+}
+
+// MARK: - 基础组件
+
+/// 浅色玻璃胶囊 / 卡片样式
+extension View {
+    func glassCapsule() -> some View {
+        self
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
+            .shadow(color: Color.black.opacity(0.10), radius: 12, y: 4)
+    }
+
+    func cardStyle(radius: CGFloat = 20) -> some View {
+        self
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Palette.card))
+            .shadow(color: Color.black.opacity(0.05), radius: 10, y: 3)
+    }
+}
+
+struct GlassCircleButton: View {
+    let systemName: String
+    var size: CGFloat = 44
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(Palette.text)
+                .frame(width: size, height: size)
+                .glassCapsule()
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 struct RemoteImage: View {
@@ -38,8 +102,8 @@ struct RemoteImage: View {
 
     private var placeholder: some View {
         ZStack {
-            Color(white: 0.16)
-            Image(systemName: "film").font(.title3).foregroundColor(.white.opacity(0.22))
+            Palette.cardHi
+            Image(systemName: "film").font(.title3).foregroundColor(Palette.tertiary)
         }
     }
 }
@@ -48,30 +112,40 @@ struct PosterCard: View {
     let vod: Vod
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .center, spacing: 6) {
             Color.clear
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay(RemoteImage(url: vod.pic))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .bottomTrailing) {
-                    if !vod.remarks.isEmpty {
-                        Text(vod.remarks)
-                            .font(.system(size: 10))
-                            .lineLimit(1)
-                            .padding(.horizontal, 5)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if let rating = ratingOf(vod.remarks) {
+                        Text(rating)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.68))
+                            .background(Capsule().fill(Color.white.opacity(0.92)))
+                            .padding(6)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if ratingOf(vod.remarks) == nil, !vod.remarks.isEmpty {
+                        Text(vod.remarks)
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundColor(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .padding(4)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.black.opacity(0.55)))
+                            .padding(6)
                     }
                 }
             Text(vod.name)
-                .font(.footnote)
-                .foregroundColor(.white)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Palette.text)
                 .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -82,13 +156,13 @@ struct Chip: View {
 
     var body: some View {
         Text(title)
-            .font(.subheadline)
+            .font(.system(size: 14, weight: selected ? .semibold : .regular))
             .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .foregroundColor(selected ? .black : .white.opacity(0.92))
-            .background(selected ? Palette.accent : Palette.card)
-            .clipShape(Capsule())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .foregroundColor(selected ? .white : Palette.text)
+            .background(Capsule().fill(selected ? Palette.accent : Palette.card))
+            .overlay(Capsule().strokeBorder(selected ? Color.clear : Palette.stroke.opacity(0.7), lineWidth: 0.8))
     }
 }
 
@@ -97,33 +171,53 @@ struct SectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.headline)
-            .foregroundColor(.white)
+            .font(.system(size: 20, weight: .bold))
+            .foregroundColor(Palette.text)
     }
 }
+
+typealias SectionTitle = SectionHeader
 
 struct NoteView: View {
     let icon: String
     let title: String
     var message: String? = nil
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 40))
-                .foregroundColor(.white.opacity(0.25))
+        VStack(spacing: 12) {
+            ZStack {
+                Circle().fill(Palette.cardHi).frame(width: 72, height: 72)
+                Image(systemName: icon)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundColor(Palette.secondary)
+            }
             Text(title)
                 .font(.headline)
-                .foregroundColor(.white.opacity(0.88))
+                .foregroundColor(Palette.text)
             if let message = message, !message.isEmpty {
                 Text(message)
                     .font(.footnote)
                     .foregroundColor(Palette.secondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
+                    .padding(.horizontal, 32)
+            }
+            if let actionTitle = actionTitle, let action = action {
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 28)
     }
 }
 
@@ -131,15 +225,14 @@ struct SiteTile: View {
     let site: Site
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(site.isPlayable ? Palette.accent : Color.white.opacity(0.22))
+                    .fill(site.isPlayable ? Palette.accent : Palette.tertiary.opacity(0.6))
                     .frame(width: 6, height: 6)
                 Text(site.name)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .foregroundColor(site.isPlayable ? .white : .white.opacity(0.42))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(site.isPlayable ? Palette.text : Palette.secondary)
                     .lineLimit(1)
             }
             Text(subtitle)
@@ -148,10 +241,9 @@ struct SiteTile: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background(Palette.card)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
     }
 
     private var subtitle: String {
@@ -178,15 +270,172 @@ struct StatBox: View {
     var body: some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(.title3.bold())
+                .font(.system(size: 18, weight: .bold))
                 .foregroundColor(color)
             Text(label)
-                .font(.caption2)
+                .font(.system(size: 11))
                 .foregroundColor(Palette.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(Palette.cardHi.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.cardHi.opacity(0.7)))
+    }
+}
+
+struct SegmentedPill: View {
+    let items: [String]
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { entry in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { selection = entry.offset }
+                } label: {
+                    Text(entry.element)
+                        .font(.system(size: 15, weight: selection == entry.offset ? .semibold : .regular))
+                        .foregroundColor(selection == entry.offset ? Palette.text : Palette.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background(segmentBackground(entry.offset))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Palette.cardHi))
+    }
+
+    @ViewBuilder
+    private func segmentBackground(_ index: Int) -> some View {
+        if selection == index {
+            Capsule().fill(Palette.card).shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// 详情页的圆形图标操作按钮（图标 + 文字）
+struct CircleActionButton: View {
+    let icon: String
+    let title: String
+    var active: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(active ? Palette.accent : Palette.text)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Palette.card))
+                    .overlay(Circle().strokeBorder(Palette.stroke.opacity(0.7), lineWidth: 0.8))
+                    .shadow(color: Color.black.opacity(0.06), radius: 6, y: 2)
+                Text(title)
+                    .font(.system(size: 11))
+                    .foregroundColor(active ? Palette.accent : Palette.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 底部悬浮导航
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case home, records, following, settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "首页"
+        case .records: return "记录"
+        case .following: return "追剧"
+        case .settings: return "设置"
+        }
+    }
+
+    func icon(selected: Bool) -> String {
+        switch self {
+        case .home: return selected ? "house.fill" : "house"
+        case .records: return selected ? "bookmark.fill" : "bookmark"
+        case .following: return "calendar.badge.clock"
+        case .settings: return selected ? "gearshape.fill" : "gearshape"
+        }
+    }
+}
+
+struct FloatingNavBar: View {
+    let current: AppTab
+    var liveActive: Bool = false
+    let onSelect: (AppTab) -> Void
+    let onLive: () -> Void
+    let onSearch: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                ForEach(AppTab.allCases) { tab in
+                    tabButton(tab)
+                    if tab == .records {
+                        liveButton
+                    }
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 64)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
+            .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+
+            Button(action: onSearch) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(Palette.text)
+                    .frame(width: 58, height: 58)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
+                    .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func tabButton(_ tab: AppTab) -> some View {
+        Button {
+            onSelect(tab)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: tab.icon(selected: current == tab))
+                    .font(.system(size: 19, weight: .medium))
+                Text(tab.title)
+                    .font(.system(size: 10, weight: current == tab ? .semibold : .regular))
+            }
+            .foregroundColor(current == tab ? Palette.accent : Palette.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var liveButton: some View {
+        Button(action: onLive) {
+            VStack(spacing: 4) {
+                Image(systemName: "play.tv")
+                    .font(.system(size: 19, weight: .medium))
+                Text("直播")
+                    .font(.system(size: 10))
+            }
+            .foregroundColor(liveActive ? Palette.accent : Palette.secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
