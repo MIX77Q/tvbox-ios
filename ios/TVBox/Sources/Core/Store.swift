@@ -1,0 +1,253 @@
+import Foundation
+import SwiftUI
+
+struct ConfigEntry: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var url: String
+    var name: String
+    var raw: String?
+    var updatedAt: Date?
+}
+
+struct FavoriteItem: Codable, Identifiable, Hashable {
+    var id: String
+    var configID: UUID
+    var siteKey: String
+    var vodID: String
+    var name: String
+    var pic: String
+    var remarks: String
+    var date: Date
+}
+
+struct HistoryItem: Codable, Identifiable, Hashable {
+    var id: String
+    var configID: UUID
+    var siteKey: String
+    var siteName: String
+    var vodID: String
+    var name: String
+    var pic: String
+    var episodeName: String
+    var sourceIndex: Int
+    var episodeIndex: Int
+    var url: String
+    var position: Double
+    var duration: Double
+    var date: Date
+}
+
+private struct PersistedState: Codable {
+    var entries: [ConfigEntry] = []
+    var activeID: UUID?
+    var favorites: [FavoriteItem] = []
+    var history: [HistoryItem] = []
+}
+
+@MainActor
+final class AppStore: ObservableObject {
+    static let shared = AppStore()
+
+    /// 预置的三个示例配置源，可在「设置」里删除或替换。
+    static let defaultSources: [(name: String, url: String)] = [
+        ("tvbox-py (zc1230)", "https://cdn.jsdelivr.net/gh/zc1230/tvbox-py@main/tvbox.json"),
+        ("牛虎 TVBox (niubihu1)", "https://gh-proxy.org/https://raw.githubusercontent.com/niubihu1/tvbox/main/1.json"),
+        ("clun.top", "https://clun.top/box.json"),
+    ]
+
+    @Published var entries: [ConfigEntry] = []
+    @Published var activeID: UUID?
+    @Published var favorites: [FavoriteItem] = []
+    @Published var history: [HistoryItem] = []
+    @Published var refreshingIDs: Set<UUID> = []
+    @Published var lastError: String?
+
+    private var configs: [UUID: TVBoxConfig] = [:]
+
+    private var storeURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("TVBox", isDirectory: true).appendingPathComponent("state.json")
+    }
+
+    private init() {
+        load()
+    }
+
+    // MARK: - 持久化
+
+    private func load() {
+        let fileExists = FileManager.default.fileExists(atPath: storeURL.path)
+        if let data = try? Data(contentsOf: storeURL),
+           let state = try? JSONDecoder().decode(PersistedState.self, from: data) {
+            entries = state.entries
+            activeID = state.activeID ?? state.entries.first?.id
+            favorites = state.favorites
+            history = state.history
+            for entry in entries {
+                if let raw = entry.raw, let url = URL(string: entry.url) {
+                    configs[entry.id] = TVBoxConfig(raw: raw, sourceURL: url)
+                }
+            }
+        } else if !fileExists {
+            entries = AppStore.defaultSources.map { ConfigEntry(url: $0.url, name: $0.name) }
+            activeID = entries.first?.id
+            save()
+        }
+    }
+
+    private func save() {
+        let state = PersistedState(entries: entries, activeID: activeID, favorites: favorites, history: history)
+        do {
+            try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(state)
+            try data.write(to: storeURL, options: .atomic)
+        } catch {
+            print("[AppStore] save failed: \(error)")
+        }
+    }
+
+    // MARK: - 配置源
+
+    var activeEntry: ConfigEntry? {
+        if let id = activeID, let match = entries.first(where: { $0.id == id }) { return match }
+        return entries.first
+    }
+
+    var activeConfig: TVBoxConfig? {
+        guard let entry = activeEntry else { return nil }
+        return configs[entry.id]
+    }
+
+    func entry(_ id: UUID) -> ConfigEntry? {
+        entries.first { $0.id == id }
+    }
+
+    func config(_ id: UUID) -> TVBoxConfig? {
+        configs[id]
+    }
+
+    func site(configID: UUID, key: String) -> Site? {
+        configs[configID]?.sites.first { $0.key == key }
+    }
+
+    func setActive(_ id: UUID) {
+        activeID = id
+        save()
+    }
+
+    @discardableResult
+    func addConfig(urlString: String) async -> String? {
+        let url = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url.lowercased().hasPrefix("http"), let parsedURL = HTTP.makeURL(url) else {
+            return "请输入以 http(s) 开头的配置地址"
+        }
+        if entries.contains(where: { $0.url == url }) {
+            return "该配置源已存在"
+        }
+        do {
+            let raw = try await HTTP.fetchText(url, timeout: 25)
+            guard let config = TVBoxConfig(raw: raw, sourceURL: parsedURL) else {
+                return "配置解析失败：不是有效的 TVBox JSON"
+            }
+            var entry = ConfigEntry(url: url, name: parsedURL.host ?? "自定义配置")
+            entry.raw = raw
+            entry.updatedAt = Date()
+            entries.append(entry)
+            configs[entry.id] = config
+            if activeID == nil { activeID = entry.id }
+            save()
+            return nil
+        } catch {
+            return "拉取失败：\(error.localizedDescription)"
+        }
+    }
+
+    func refresh(_ id: UUID) async {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        guard !refreshingIDs.contains(id) else { return }
+        refreshingIDs.insert(id)
+        defer { refreshingIDs.remove(id) }
+        do {
+            let raw = try await HTTP.fetchText(entries[index].url, timeout: 25)
+            guard let url = HTTP.makeURL(entries[index].url), let config = TVBoxConfig(raw: raw, sourceURL: url) else {
+                lastError = "配置解析失败：\(entries[index].name)"
+                return
+            }
+            entries[index].raw = raw
+            entries[index].updatedAt = Date()
+            configs[id] = config
+            lastError = nil
+            save()
+        } catch {
+            lastError = "拉取失败：\(entries[index].name) — \(error.localizedDescription)"
+        }
+    }
+
+    func refreshActiveIfNeeded() async {
+        guard let entry = activeEntry else { return }
+        if entry.raw == nil || entry.updatedAt == nil {
+            await refresh(entry.id)
+        }
+    }
+
+    func remove(_ id: UUID) {
+        entries.removeAll { $0.id == id }
+        configs[id] = nil
+        favorites.removeAll { $0.configID == id }
+        history.removeAll { $0.configID == id }
+        if activeID == id { activeID = entries.first?.id }
+        save()
+    }
+
+    // MARK: - 收藏
+
+    func favoriteID(configID: UUID, siteKey: String, vodID: String) -> String {
+        "\(configID.uuidString)|\(siteKey)|\(vodID)"
+    }
+
+    func isFavorite(configID: UUID, siteKey: String, vodID: String) -> Bool {
+        let fid = favoriteID(configID: configID, siteKey: siteKey, vodID: vodID)
+        return favorites.contains { $0.id == fid }
+    }
+
+    func toggleFavorite(configID: UUID, siteKey: String, vod: Vod) {
+        let fid = favoriteID(configID: configID, siteKey: siteKey, vodID: vod.id)
+        if let index = favorites.firstIndex(where: { $0.id == fid }) {
+            favorites.remove(at: index)
+        } else {
+            let item = FavoriteItem(id: fid, configID: configID, siteKey: siteKey, vodID: vod.id, name: vod.name, pic: vod.pic, remarks: vod.remarks, date: Date())
+            favorites.insert(item, at: 0)
+        }
+        save()
+    }
+
+    func clearFavorites() {
+        favorites.removeAll()
+        save()
+    }
+
+    // MARK: - 历史
+
+    func historyItem(configID: UUID, siteKey: String, vodID: String) -> HistoryItem? {
+        let fid = favoriteID(configID: configID, siteKey: siteKey, vodID: vodID)
+        return history.first { $0.id == fid }
+    }
+
+    func recordHistory(_ item: HistoryItem) {
+        history.removeAll { $0.id == item.id }
+        history.insert(item, at: 0)
+        if history.count > 100 { history = Array(history.prefix(100)) }
+        save()
+    }
+
+    func removeHistory(_ id: String) {
+        history.removeAll { $0.id == id }
+        save()
+    }
+
+    func clearHistory() {
+        history.removeAll()
+        save()
+    }
+}

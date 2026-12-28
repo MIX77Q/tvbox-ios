@@ -1,0 +1,145 @@
+# TVBox iOS
+
+SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
+
+| 配置 | 站点总数 | 采集接口（原生） | JS 蜘蛛（JavaScriptCore） | Python 蜘蛛（内嵌 CPython 3.13） | XBPQ 规则（原生 Swift） | 需 Java 插件（置灰） | 可用率 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tvbox-py`（zc1230，jsDelivr） | 184 | 0 | 0 | 184（全部 `.py`） | 0 | 0 | **184 / 184**（实际可加载 171，见下） |
+| `牛虎 TVBox`（niubihu1，gh-proxy） | 197 | 22 | 10 | 11 | 27 | 127（`csp_AppV7`、`csp_Bili` 等） | **70 / 197** |
+| `clun.top/box.json` | 110 | 33 | 6 | 43 | 20 | 8（分隔占位条目） | **102 / 110** |
+
+- 三条配置合计 **356 / 491** 个站点由内置引擎承载（此前为 71）。
+- `tvbox-py` 的 184 个 `.py` 里：**171 个**可正常加载；12 个是 Jython 2.7 / T4 契约（`import java/t4/android`），1 个在 `init()` 里做了在线请求后解析失败——这 13 个会在调用时返回明确错误。
+- `box.json` 剩余 8 个是 `--- 1 ---` 这类分组占位（无 `type/api`）。
+
+## 功能
+
+- **配置源**：预置三条地址；支持添加/刷新/删除/切换；缓存原文；相对路径（`./js/…`、`./lib/…`、`./py/…`）按配置地址补全；解析前清洗注释与尾随逗号。
+- **首页**：站点网格（彩色=内置引擎可用，灰色=需 Java 插件并点按提示原因）、搜索筛选、继续观看、收藏。
+- **站点页**：分类胶囊、筛选菜单、海报网格、触底翻页、下拉刷新。
+- **详情页**：简介、多线路、选集、收藏、继续观看。
+- **播放**：AVPlayer；非直链 → 解析线路（`type 1` 先取 JSON 直链）/ 网页嗅探（WKWebView 注入脚本捕获 m3u8/mp4/flv）→ AVPlayer；Python 蜘蛛返回的 `header` 通过 `AVURLAssetHTTPHeaderFieldsKey` 附带。
+- **聚合搜索**：当前配置全部可搜索站点并发（最多 6 路）增量展示。
+- **直播**：M3U 与 TVBox 文本源，分组展示。
+- **设置**：引擎覆盖统计、默认解析线路、清空数据、关于。
+
+## 引擎架构
+
+```
+Sources/Engine/
+  SpiderEngine.swift   协议 / SiteKind（cms·js·py·xbpq·unsupported）/ 解析线路
+  CMSEngine.swift      苹果 CMS 采集接口
+  JSEngine.swift       JavaScriptCore + ESM 打包（drpy2 / JS0）
+  PySpiderEngine.swift Python 蜘蛛（调 PyRuntime，映射返回 JSON）
+  PyRuntime.swift      嵌入式 CPython 生命周期与超时保护
+  XBPQEngine.swift     csp_XBPQ 规则引擎（原生 Swift DSL）
+Sources/PythonBridge/
+  tvbox_py.h / .c      Python C API 嵌入层：PyConfig 启动、GIL 管理、参数封送
+Resources/python/      被安装进 App 的 site-packages（约 3.6M）
+  tvbox_bridge.py      Swift ⇄ Python 入口：tvbox_init / tvbox_run
+  base/spider.py       tvbox-py 蜘蛛基类（fetch、getProxyUrl、localProxy、缓存、日志…）
+  _tvbox_aes.py        纯 Python AES / RC4
+  Crypto/              PyCryptodome 兼容子集（AES-ECB/CBC/CTR、ARC4、Padding、RSA/PKCS1_v1_5）
+  cryptography/        cryptography 兼容子集（Cipher / algorithms.AES / modes.CBC·CTR·ECB）
+  lxml/                lxml.etree 兼容子集（纯 Python HTML 解析 + XPath 子集）
+  pyquery/             pyquery 兼容层（基于 bs4 的 PyQuery）
+  requests urllib3 idna chardet certifi bs4 soupsieve   官方纯 Python 版本
+Resources/bootstrap.js  JS 宿主桥接（req / local / pdfh / pdfa / pd …）
+```
+
+### 1. 内嵌 Python（tvbox-py 契约）
+
+- 运行时使用 [Python-Apple-support](https://github.com/beeware/Python-Apple-support) 的 `Python-Apple-support 3.13-b20`（`Python.xcframework` + 标准库），由 `ios/scripts/fetch_python_xcframework.sh` 下载，`ios/scripts/install_python_runtime.sh` 在 Xcode 构建阶段完成：拷入 `python/lib/python3.13` 与 `lib-dynload` → 把每个 `.so` 扩展改造成 `Frameworks/*.framework`（iOS 只允许从 Frameworks 加载代码，并写入 `.fwork` / `.origin` 标记）→ 复制 `Resources/python` 到 `site-packages`。
+- 启动（`tvbox_py.c`）：`PyConfig_InitPythonConfig` → `isolated=1 / write_bytecode=0` → `home=<bundle>/python` → `Py_InitializeFromConfig` → 把 `site-packages` 插入 `sys.path[0]` → `PyImport_ImportModule("tvbox_bridge")` → `PyEval_SaveThread()`。之后每次调用 `tvbox_py_run(key, api, source, ext, action, params_json)`，C 层用 `PyGILState_Ensure` 进入、调用 Python 函数、把结果 UTF-8 字符串带回 Swift 释放。
+- Swift 侧 `PySpiderEngine`（actor）：按 URL 下载并缓存 `.py` 源码（`Task` 去重）；把 `home / category / detail / search / play` 序列化成 JSON 交给 `tvbox_bridge.tvbox_run`；`PlayResolution.headers` 解析返回的 `header` 字段。`PyRuntime` 对单次调用设 45–60 秒超时（首次写 `continuation` 者生效）。
+- Python 侧 `tvbox_bridge.py`：首次访问某站点时编译源码、找到 `class Spider`、实例化并 `init(ext)`；按 action 调用 `homeContent / categoryContent / detailContent / searchContent / playerContent`；把 `JSON 字符串` 结果解析回对象；捕获所有异常并返回 `{ok:false,error,trace}`；`init` 失败会缓存错误，不反复重试。
+- 依赖替代：
+  - `requests`（102 个蜘蛛使用）→ 官方纯 Python 版 2.32.3 + `urllib3 2.2.3` + `idna` + `certifi` + `chardet`（未装 `charset_normalizer`，requests 自动回退 chardet）；`BS4`（15 个）→ `beautifulsoup4 4.12.3` + `soupsieve`，`BeautifulSoup(..., "lxml")` 在没有真正的 lxml 时运行时回退 `html.parser`，且 `bs4/builder/__init__.py` 加了一个补丁：只有 `etree.LXML_VERSION` 存在才启用 bs4 的 lxml 构建器（否则会被内置的 lxml 兼容层"骗"过去）。
+  - `Crypto`（20 个：`AES` 23 处、`ARC4`、`Padding`、`RSA`/`PKCS1_v1_5` 各 1）与 `cryptography`（6 个：`Cipher/AES/CBC·CTR`）→ 纯 Python 实现（AES 与 RC4 已用 NIST 测试向量校验）。
+  - `lxml`（8 个站点 `from lxml import etree`）与 `pyquery`（2 个站点 `from pyquery import PyQuery`）→ 自写兼容层：
+    - `lxml/etree.py`：纯 Python 的 HTML 解析器（基于标准库 `html.parser`，带隐式闭合与脚本/样式原文处理）建树，节点提供 `tag / attrib / text / tail / get() / xpath() / itertext() / text_content() / iter() / getparent() / find() / findall() / findtext()`；`etree.HTML / HTMLParser / tostring / fromstring / parse`。
+    - XPath 子集：`/ // . .. @attr text() *`，轴 `child / descendant / self / parent / attribute / ancestor / sibling`；谓词 `[@a="v"]`、`[contains(@class,"x")]`、`[contains(text(),"x")]`、`[not(self::label)]`、`[.//img and .//a]`、`[3]`、`[last()]`、`[contains(concat(" ", normalize-space(@class), " "), " x ")]`；`= != < > <= >=`、`and / or`、`|` 并集（按节点身份去重）、`$var`（`xpath(expr, id=...)`）；函数 `contains / starts-with / ends-with / string / concat / normalize-space / substring* / string-length / position / last / count / name / not / number / round / floor / ceiling / sum / translate / lower-case / upper-case`。
+    - `pyquery/__init__.py`：基于 bs4 的 `PyQuery`（`pq(html)`、`d(sel)`、`.items()`、`.find()`、`.attr()`、`.text()`、`.eq()`、`len()`、可迭代/可索引）。
+    - `lxml_test.py` 覆盖 71 条断言（选择器、谓词、并集去重、变量、`..`、`not(self::)`、`string()`、`tostring()`、pyquery 行为、以及 37电影网/厂长影视式的 `concat+normalize-space` 类名匹配）全部通过。
+  - **不支持**：Jython/T4 蜘蛛（12 个，依赖 `java`/`t4`）、原生扩展、代理型 `localProxy`（`getProxyUrl()`/`proxyUrl()` 返回空串，蜘蛛会走直连分支；依赖本地代理改写图片/密钥的少数源会缺图或失败）、`spider.jar` 类扩展；lxml 侧不支持的 XPath 语法（命名空间轴、部分函数等）会抛 `XPathError`。
+- 已做验证（本地 CPython 3.13 + 同一份 `Resources/python`）：
+  - `research/pyspider_load_test.py`：184 个文件中 **171 个** 完成“编译→实例化→init”（12 个 Jython/T4、1 个 `init` 在线请求失败）；
+  - `research/pyspider_lxml_smoke.py`（9 个 lxml/pyquery 站点，单站点子进程限时 75 秒）：7 个在 `home`/`category` 上拿到真实数据——vip影院 60/12、初见影视 60/45、剧踪影院 48/42、咕噜影视 0/25、视觉影院 0/72、飞快影视 0/40、影视大集合（pyquery）71/20；**37电影网、厂长影视** 的域名（`www.37dyw.com`、`www.hebeigoogle.com`）在本机网络下 TLS 连接直接失败（curl 也返回 000），未能线上验证，解析逻辑已用同结构的合成 HTML 在 `lxml_test.py` 中覆盖；
+  - `research/pyspider_smoke.py`（4 个不同类型站点顺序执行）：普通 requests 源（黄瓜视频）`home/category` 成功；使用 `Crypto.AES` 的 R 星精选 `home/category` 成功；使用 `cryptography` CTR/CBC 的红果短剧 `home/category` 成功；bs4 源（六九影院）`home` 成功、`category` 返回 0 条（站点解析待查）。
+- 未验证：Xcode 真机/模拟器上的 Python.framework 链接与 `install_python_runtime.sh` 实际执行结果（Windows 环境无法运行 Xcode）。
+
+### 2. XBPQ 原生引擎（XBPQEngine.swift）
+
+规则来自 `ext`（JSON 对象 / JSON 字符串 / JSON 文件地址，如 `clun.top` 的 `./js/s/飞快.json`）。引擎为纯 Swift，实现：
+
+- **字段别名**：`主页url/首页推荐链接/网站地址/url`、`分类url/分类链接/分类页/class_url/cateUrl`、`搜索url/搜索链接`、`标题/图片/副标题/链接`、`主演/演员`、`影片年代/年份`、`影片地区/地区`、`影片类型/类型` 等，缺省值沿用常见模板（`title="&&"`、`data-original="&&"`、`</a>` 等）。
+- **URL 模板**：`{cateId} {catePg} {area} {by} {class} {lang} {letter} {year} {wd}`；`;;` 标志位（`d` 倒序、`d0` 关闭倒序）；`[...]` 第一页独立地址模板；`起始页` 偏移；`;post;` 搜索 POST；`搜索模式 1`（截取模式）；`编码`（UTF-8 / GBK 解码）。
+- **请求头**：`请求头` / `搜索请求头` 的 `Key$Value#…` 规则，`手机/电脑`、`MOBILE_UA/PC_UA/IOS_UA` 常量。
+- **列表**：`二次截取` → `数组` → 逐项 `标题/图片/副标题/链接`（含 `链接前缀/链接后缀`、相对地址解析、图片/标题空值回退）。
+- **详情**：`简介`（去标签）、`导演`、`主演`、`影片年代`、`影片地区`、`影片类型`、`图片`；line 解析：`线路二次截取/线路数组/线路标题` + `播放二次截取/播放数组/播放列表/播放标题/播放链接`，兼容两种形态：① `线路数组` 的每个块内自带播放列表（飞快、大白鲨）；② `线路数组` 只取线路名、剧集位于整页 `播放数组` 容器（毒舌）——后者按“真正含剧集的容器”与线路序号对应。
+- **播放**：`跳转播放链接`（从播放页提取真实地址，支持 `urlDecode(Base64(var player_*url":"&&"))` 这类嵌套变换）；无该字段时把剧集地址当作最终地址；返回 `parse = !PlayURL.isDirect(url)`，并附带规则请求头。
+- **搜索**：`搜索url`（含 `{wd}`、`{pg}`、`;post;`）、`搜索二次截取`、`搜索数组`、`搜索标题/图片/副标题/链接`（缺省回退 `数组` 与普通字段）。
+- **筛选**：结构化 `筛选` 对象（复用 `CMSEngine.parseFilters`）或旧版 `类型/地区/语言/年份/字母/排序` + `*值` 字段（`||` 按分类分组、`&` 分隔、`*` 取名称、`2010-2025` 展开年份）。
+- **DSL（XBPDsl）**：`+` 顶层拼接（忽略 `[]` `()` 内分隔符）；`&&`/`$$` 截取，`*` → `[^>]*?`、`**` → `[\s\S]*?`、其余正则转义，捕获组按“前缀通配组数 + 1”定位内容组；数值区间 `a&&b`（支持负数）；`[替换:a>>b#c>>d]`、`[包含:]`、`[不包含:]`、`[排序:]`、`[含序号:]`、`[不含序号:]`；`/regex/` 片段（去掉开头 `/`、匹配结果自带结尾 `/`，先在当前条目里找、找不到回退整页——用于 `/detail/+/&&"` 这类相对链接拼接）；`Base64(...)`、`urlDecode(...)`、`md5(...)`、`Base64` 整页解码、`时间戳`；转义 `\+ \( \) \[ \] \* \& \#`。
+- **验证**：逻辑先在 `research/xbpq/xbpq_engine_proto.py` 原型中实现并实测：
+  - `毒舌.json`：分类 18 条真实影片（名称/封面/链接正确）→ 详情（标题、简介、封面）→ 线路 `蓝光1`、剧集 `/play/436436-27-2991932.html` → 播放返回 `parse:1` 页面地址（该规则无 `跳转播放链接`，交给 App 嗅探/解析）；
+  - `飞快.json` 的列表页实测发现**规则本身已过期**（站点改版后 `/voddetail` 链接只出现在“大家都在看”推荐位），这是规则失效而非引擎问题；`人人/农民/全网看/策弛` 等站点在当前网络下 TLS 握手被重置，未能验证；`星辰` 连接被对端关闭；`熊猫/秀儿` 页面可拉取但返回 0 条（规则/站点已变）。
+  - Swift 版为逐行移植，只做了 `tree-sitter-swift` 语法检查（0 错误），**尚未在真机上联动验证**；如遇具体规则解析为空，可对照 `research/xbpq/rules/*.json` 与原型逐步定位。
+- **未覆盖**：`首页` 数量、`热门推荐`、`多线数组`、`免嗅/嗅探词/过滤词`、`强制解析`、`短视频`、`域名跳转/发布页`、`搜索模式 0`（JSON 搜索）、`搜索后缀`、`二级截取` 等长尾字段；多数规则用不到，缺失时走合理默认。
+
+### 3. JS 引擎（drpy2 / JS0）与采集接口
+
+见 `Sources/Engine/JSEngine.swift`、`CMSEngine.swift`、`Resources/bootstrap.js`（与上一版一致）：ESM→脚本打包、宿主库暴露、`pdfh/pdfa/pd` 自研选择器、drpy 返回值归一化；Node 侧实测过 腾讯 / 芒果 规则与 `荐片.js`。本轮新增 `PlayResolution.headers`，为 JS/采集站点透传请求头（这些站点目前返回空）。
+
+## 目录结构
+
+```
+ios/
+  project.yml                     XcodeGen 描述（iOS 16+，链接并嵌入 Vendor/Python.xcframework，postCompile 安装 Python 运行时）
+  scripts/fetch_python_xcframework.sh   下载 Python-Apple-support（CI 与本地首次构建都需先执行）
+  scripts/install_python_runtime.sh     构建阶段：标准库 + .so→framework + site-packages
+  TVBox/Info.plist
+  TVBox/Resources/bootstrap.js
+  TVBox/Resources/python/                base/、tvbox_bridge.py、_tvbox_aes.py、Crypto/、cryptography/、requests、bs4 …
+  TVBox/Sources/
+    App/  Core/  Features/  Engine/(CMSEngine, JSEngine, PySpiderEngine, PyRuntime, XBPQEngine)
+    PythonBridge/tvbox_py.h, tvbox_py.c
+.github/workflows/build-ipa.yml   macOS runner：拉取 xcframework → xcodegen → 模拟器编译检查 → 未签名设备包 → ipa artifact
+research/                          分析脚本、测试原型与样例（不参与 App 构建）
+  pyspider_load_test.py            184 个 Python 蜘蛛加载测试
+  pyspider_smoke.py                4 个不同类型蜘蛛的功能冒烟
+  pyspider_lxml_smoke.py           9 个 lxml/pyquery 站点的 home/category 冒烟
+  lxml_test.py                     lxml/pyquery 兼容层 71 条断言
+  xbpq/xbpq_dsl.py, xbpq_engine_proto.py, rules/*.json, XBPQ_deobf.java
+  samples/test_run.mjs, test_bundle.mjs, bootstrap.js   drpy2 Node mock 宿主
+  tvbox-py/sources/…               184 个测试用 Python 蜘蛛源码
+```
+
+## 构建
+
+### 方式一：GitHub Actions（无需 Mac）
+
+推送到 GitHub（`main`/`master`）或手动触发 **Build unsigned iOS IPA**：依次拉取 `Python.xcframework`、`xcodegen generate`、模拟器编译检查、`CODE_SIGNING_ALLOWED=NO` 构建设备包、打包 `TVBox-unsigned.ipa` 上传 artifact。下载后用 Sideloadly / AltStore 以自有 Apple ID 自签安装。首轮编译若报错，优先看 Simulator 步骤日志（Swift/C 编译错误都在那里）。
+
+### 方式二：macOS + Xcode
+
+```bash
+cd ios
+sh scripts/fetch_python_xcframework.sh     # 需要：ios/Vendor/Python.xcframework
+brew install xcodegen && xcodegen generate
+open TVBox.xcodeproj                       # 选 Team / 改 Bundle ID 后真机运行
+```
+
+注意：`project.yml` 引用了 `Vendor/Python.xcframework`，**必须先执行 fetch 脚本**再 `xcodegen generate`。本仓库开发环境为 Windows，`ios/` 代码仅通过 `tree-sitter-swift` 语法检查（0 错误）与 Python/Node 侧原型实测，**首次 Xcode 构建可能仍需修少量编译问题**（尤其 `tvbox_py.c` 的 Python C API 调用、`project.yml` 的 framework 嵌入与构建脚本阶段顺序）。
+
+## 已知限制与路线图
+
+- **Java 蜘蛛**：`csp_AppV7`、`csp_Bili`、`csp_PanWebShare` 等 127 个（config1）+ 0 个（box.json 除占位外已全部支持）仍无法运行；可继续在 Swift 里按站点逐个重写，或实现 Java 字节码解释器（不现实）。
+- **Python 侧**：Jython/T4（12 个）、依赖本地代理的源、1 个 `init` 在线失败；`lxml` 兼容层只覆盖 XPath 子集（蜘蛛用到命名空间、XSLT、XSD 等高级特性时会失败）；iOS 上 `requests` 依赖 Python 自带 `_ssl`（OpenSSL），个别站点证书/协议兼容性可能与桌面不同；`socket.setdefaulttimeout(20)` 兜底，卡死的蜘蛛受 45–60 秒超时保护；部分蜘蛛自行把 `session.trust_env` 设为 `False`，会绕过系统代理直连（iOS 端无影响，仅影响在受限网络里做冒烟测试）。
+- **XBPQ**：长尾规则字段（见上）与部分站点特殊结构可能解析为空；站长改版会导致规则过期（飞快.json 即为例）。
+- **播放**：AVPlayer 仅支持系统解封装格式；不注入 `Referer` 到网页嗅探；无弹幕/字幕/投屏。
+- **建议下一步**：① 在 Mac/CI 上跑通首次编译并按报错修正（当前最大未知项）；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
+
+## 合规提示
+
+本 App 不内置、不分发任何影视内容或源地址；预置的三条地址是使用方提供的示例。解析、嗅探、Python/JS 执行能力与通用浏览器 / 运行时类似，请仅用于你有权访问的内容，并自行确认所添加配置源与内容在所在地的合法性。

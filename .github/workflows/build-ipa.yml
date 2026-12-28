@@ -1,0 +1,70 @@
+name: Build unsigned iOS IPA
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Fetch Python-Apple-support (Python.xcframework)
+        run: |
+          mkdir -p ios/Vendor
+          curl -fL --retry 3 -o "$RUNNER_TEMP/pyios.tar.gz" \
+            "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b20/Python-3.13-iOS-support.b20.tar.gz"
+          tar -xzf "$RUNNER_TEMP/pyios.tar.gz" -C ios/Vendor Python.xcframework
+          ls ios/Vendor/Python.xcframework
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec ios/project.yml --project ios
+
+      - name: Compile check (iOS Simulator)
+        run: |
+          xcodebuild \
+            -project ios/TVBox.xcodeproj \
+            -scheme TVBox \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Build unsigned device app
+        run: |
+          xcodebuild \
+            -project ios/TVBox.xcodeproj \
+            -scheme TVBox \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build-device/Build/Products/Release-iphoneos/TVBox.app Payload/
+          zip -qr TVBox-unsigned.ipa Payload
+          ls -lh TVBox-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVBox-unsigned-ipa
+          path: TVBox-unsigned.ipa
+          if-no-files-found: error

@@ -1,0 +1,23 @@
+# macOS / Xcode
+.DS_Store
+build-sim/
+build-device/
+DerivedData/
+Payload/
+*.ipa
+ios/TVBox.xcodeproj/
+
+# 下载的 Python 运行时（由 ios/scripts/fetch_python_xcframework.sh 或 CI 获取）
+ios/Vendor/
+research/pyios/
+
+# 本地编译检查产物
+research/buildcheck/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# WorkBuddy 本地数据
+.workbuddy/

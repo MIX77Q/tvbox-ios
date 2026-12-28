@@ -1,0 +1,12 @@
+build/
+build-sim/
+build-device/
+Payload/
+*.ipa
+*.xcuserstate
+xcuserdata/
+TVBox.xcodeproj/
+.DS_Store
+Vendor/
+__pycache__/
+*.pyc
