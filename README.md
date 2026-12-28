@@ -2,6 +2,8 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（模拟器编译检查 + 未签名设备包，[run 52405259723](https://github.com/MIX77Q/tvbox-ios/actions/runs/52405259723)） · **产物**：`dist/TVBox-unsigned.ipa`（20.4MB，未签名，需 Sideloadly / AltStore 自签安装）
+
 | 配置 | 站点总数 | 采集接口（原生） | JS 蜘蛛（JavaScriptCore） | Python 蜘蛛（内嵌 CPython 3.13） | XBPQ 规则（原生 Swift） | 需 Java 插件（置灰） | 可用率 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `tvbox-py`（zc1230，jsDelivr） | 184 | 0 | 0 | 184（全部 `.py`） | 0 | 0 | **184 / 184**（实际可加载 171，见下） |
@@ -143,20 +145,18 @@ open TVBox.xcodeproj                       # 选 Team / 改 Bundle ID 后真机�
 | Swift 源码（23 个文件约 5.4k 行） | `tree-sitter-swift` 解析 + 交叉核对：4 个引擎均满足 `SpiderEngine` 签名、`SiteKind` 的 `switch` 穷尽、`Vod`/`VodDetail`/`PlayResolution`/`Episode` 初始化参数、`stats` 7 元组使用点、`JSONValue` 的 case 与访问器 | 语法 0 错误；**类型检查/链接仍需 Xcode** |
 | `Info.plist`、`project.yml`、`build-ipa.yml`、两个 `.sh` | `plistlib`、PyYAML、`sh -n` | 全部通过 |
 
-仍未验证（必须 macOS）：Swift 完整类型检查与 UIKit/SwiftUI/AVFoundation/CryptoKit 链接、`Python.xcframework` 的嵌入与真机/模拟器实际运行。
+**后续已在 GitHub Actions（macos-15 + Xcode 16）上验证**：模拟器编译检查与 Release 设备构建均通过（`CODE_SIGNING_ALLOWED=NO`）。首次运行只报了 1 个错误——`XBPQEngine` 缺少 `static let shared`——已修复（提交 `075118c`），另去掉 `JSEngine.bundle()` 里一处多余的 `try` 警告。产物检查：主程序与 68 个模块 framework 均为 `arm64`、`Python.framework` 含 `arm64` 切片、`lib-dynload` 68 个 `.fwork` 且无残留 `.so`、`site-packages` 22 项齐全、无 `_CodeSignature`（未签名，待自签工具重签）。
+
+仍未验证：真机/模拟器上的实际运行（AVPlayer 播放、WKWebView 嗅探、内嵌 Python 运行时启动、XBPQ 引擎真机解析）。
 
 已知边界：模拟器 `ARCHS` 同时含 `arm64 x86_64` 时两个切片的 `.so` 同名，后解压的会覆盖前一个（与官方脚本行为一致），此时 framework 只含后者架构；CI 的模拟器步骤是 Debug + 通用目标（Apple Silicon runner 上即 `arm64`），不受影响。若在 Intel Mac 上做双架构 Release 模拟器构建，请显式指定 `ARCHS=x86_64`（或 `ONLY_ACTIVE_ARCH=YES`）。
 
-### 推到 GitHub 触发首次真实编译
+### 首次真实构建记录
 
-工作区已在本地初始化 Git 并提交（分支 `main`）：
-
-```bash
-git remote add origin https://github.com/<你的账号>/<仓库名>.git
-git push -u origin main
-```
-
-推送后 Actions 会自动运行 **Build unsigned iOS IPA**（也可在 Actions 页手动 Run workflow），完成后在该次运行的 Artifacts 里下载 `TVBox-unsigned-ipa`。若首轮失败，把失败步骤的日志（尤其 *Compile check (iOS Simulator)*）贴出来，即可照着报错修 Swift 编译问题。
+- 仓库：<https://github.com/MIX77Q/tvbox-ios>（公开，`main` 分支），推送即触发 **Build unsigned iOS IPA**（macos-15 / Xcode 16 / XcodeGen）。
+- 第一次运行 [52404122892](https://github.com/MIX77Q/tvbox-ios/actions/runs/52404122892) 在 *Compile check (iOS Simulator)* 失败，唯一错误是 `SpiderEngine.swift:129: error: type 'XBPQEngine' has no member 'shared'`；补上 `XBPQEngine.shared` 并清掉 `JSEngine` 的 `try` 警告后，运行 [52405259723](https://github.com/MIX77Q/tvbox-ios/actions/runs/52405259723) **全部通过**（12/12 步，约 90 秒编译）。
+- 产物 `TVBox-unsigned-ipa` 已下载到 `dist/TVBox-unsigned.ipa`。
+- 在别的机器上复现：`git clone https://github.com/MIX77Q/tvbox-ios.git`，或在 Actions 页手动 Run workflow；本地 Mac 步骤见上面「方式二」。
 
 ## 已知限制与路线图
 
@@ -164,7 +164,7 @@ git push -u origin main
 - **Python 侧**：Jython/T4（12 个）、依赖本地代理的源、1 个 `init` 在线失败；`lxml` 兼容层只覆盖 XPath 子集（蜘蛛用到命名空间、XSLT、XSD 等高级特性时会失败）；iOS 上 `requests` 依赖 Python 自带 `_ssl`（OpenSSL），个别站点证书/协议兼容性可能与桌面不同；`socket.setdefaulttimeout(20)` 兜底，卡死的蜘蛛受 45–60 秒超时保护；部分蜘蛛自行把 `session.trust_env` 设为 `False`，会绕过系统代理直连（iOS 端无影响，仅影响在受限网络里做冒烟测试）。
 - **XBPQ**：长尾规则字段（见上）与部分站点特殊结构可能解析为空；站长改版会导致规则过期（飞快.json 即为例）。
 - **播放**：AVPlayer 仅支持系统解封装格式；不注入 `Referer` 到网页嗅探；无弹幕/字幕/投屏。
-- **建议下一步**：① 推送到 GitHub Actions（或 Mac 本地）跑通首次编译并按报错修正——这是当前唯一没验证过的大块；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
+- **建议下一步**：① 用 Sideloadly / AltStore 把 `dist/TVBox-unsigned.ipa` 装到真机，验证播放、Python 运行时启动与 XBPQ 解析；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
 
 ## 合规提示
 
