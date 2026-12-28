@@ -2,7 +2,24 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（模拟器编译检查 + 未签名设备包，[run 52405259723](https://github.com/MIX77Q/tvbox-ios/actions/runs/52405259723)） · **产物**：`dist/TVBox-unsigned.ipa`（20.4MB，未签名，需 Sideloadly / AltStore 自签安装）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（v1.2.0，模拟器编译检查 + 未签名设备包，[run 52410682258](https://github.com/MIX77Q/tvbox-ios/actions/runs/52410682258)） · **产物**：`dist/TVBox-unsigned.ipa`（20.9MB，未签名，需 Sideloadly / AltStore 自签安装）
+
+## 界面（v1.2.0：AVBox 风格重做）
+
+参考 [XiaochangXu/AVBox](https://github.com/XiaochangXu/AVBox)（Material 3 / COUI 的 Flutter 系多平台 TVBox）的布局与交互重做了 SwiftUI 界面：浅色底 + 玻璃胶囊 + 底部悬浮导航。
+
+- **主框架**：底部玻璃胶囊导航「首页 / 记录 / 直播 / 追剧 / 设置」＋ 右侧圆形搜索按钮（直播全屏打开，搜索以全屏页承载并可带初始关键词）；各页签根页面自持导航栏，进入详情等二级页时自动消失。
+- **首页**：全屏 Hero 大图轮播（自动切换 + 圆点指示）＋ 顶栏玻璃胶囊「当前站点 · 首页」（点开切换配置源 / 首页站点）＋ 站点、刷新、搜索三个圆钮；Hero 下方为分类胶囊行与三列海报网格（评分样式 remarks 显示为白色角标）；默认首页站点优先选采集接口（快），可随时切换。
+- **详情页**：顶部整屏海报 + 渐隐到页面底色，叠放评分 / 片名 / `备注 · 年份 · 地区` / 类型；白色胶囊「播放 / 继续播放」＋ 四个圆形操作（追剧、收藏、换源、刷新）；简介、导演 / 主演；选集区为线路下拉（粗体标题 + ⌄）、`倒序/正序`、`全部`（弹出全部选集面板）、序号圆圈行、以及两列剧集卡片（16:9 缩略图 + `E01` 角标 + 剧集名）。解析方式 / 网页嗅探 / 换源搜索等原有播放流程全部保留。
+- **记录**：大标题 + 右上编辑 / 删除圆钮，分段「历史 / 收藏」。历史卡片：海报、片名、`第 12 集 · 看到 81%`、蓝色进度条 + 百分比、`5 分钟前 · 站点名`，右侧圆形播放键（带 `resume` 路由直达详情并自动续播）；收藏为 2/3 列海报网格。编辑态多选删除，非编辑态点垃圾桶询问清空。
+- **追剧**：按「本周 / 周一…周日」筛选（星期胶囊带当天的更新数量角标），卡片展示片名、更新排期（`每周一、周四 21:00 更新`）、观看进度（有历史时）或「还没开始看」。详情页「追剧」打开底部面板（当时会随对 AVBox 的理解打开 —— 实际为 `FollowEditorSheet`）：选星期 + 小时，可取消追剧；数据存入 `FollowItem`（随配置删除一并清理）。
+- **设置**：大标题 + 搜索框（过滤设置项）+ 应用卡片 + 分组卡片：点播（配置源管理 + 引擎覆盖统计）/ 直播 / 外观设置 / 播放设置 / 偏好设置；第二组：数据管理 / 清除缓存（显示占用）/ 关于。
+  - 外观设置：外观模式（跟随系统 / 浅色 / 深色，色彩自适应）、6 种主题色、收藏海报列数（2/3 列）——全部即时生效（`AppSettings` + `Palette.accent` 计算属性）。
+  - 播放设置：默认解析线路；偏好设置：默认启动页（首页/记录/追剧/设置）。
+  - 数据管理：清空观看历史 / 收藏 / 追剧（带确认）、清除缓存。
+- **直播 / 站点列表 / 聚合搜索**：沿用原有逻辑并改为浅色卡片样式；站点页仍支持分类胶囊、筛选菜单、触底翻页。
+- 新增文件：`Core/AppSettings.swift`、`Features/Components/AppRoute.swift`、`Features/Records/RecordsView.swift`、`Features/Following/FollowingView.swift`；重写 `Components`、`HomeView`、`DetailView`、`SearchView`、`SettingsView`、`RootView`；`Store` 增加追剧持久化与批量删除收藏。
+- 已知：界面无真机截图验证（Windows 环境无法运行模拟器），布局细节以编译通过 + 逻辑走查为准；深色模式使用同一套自适应色板。
 
 | 配置 | 站点总数 | 采集接口（原生） | JS 蜘蛛（JavaScriptCore） | Python 蜘蛛（内嵌 CPython 3.13） | XBPQ 规则（原生 Swift） | 需 Java 插件（置灰） | 可用率 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -164,7 +181,7 @@ open TVBox.xcodeproj                       # 选 Team / 改 Bundle ID 后真机�
 - **Python 侧**：Jython/T4（12 个）、依赖本地代理的源、1 个 `init` 在线失败；`lxml` 兼容层只覆盖 XPath 子集（蜘蛛用到命名空间、XSLT、XSD 等高级特性时会失败）；iOS 上 `requests` 依赖 Python 自带 `_ssl`（OpenSSL），个别站点证书/协议兼容性可能与桌面不同；`socket.setdefaulttimeout(20)` 兜底，卡死的蜘蛛受 45–60 秒超时保护；部分蜘蛛自行把 `session.trust_env` 设为 `False`，会绕过系统代理直连（iOS 端无影响，仅影响在受限网络里做冒烟测试）。
 - **XBPQ**：长尾规则字段（见上）与部分站点特殊结构可能解析为空；站长改版会导致规则过期（飞快.json 即为例）。
 - **播放**：AVPlayer 仅支持系统解封装格式；不注入 `Referer` 到网页嗅探；无弹幕/字幕/投屏。
-- **建议下一步**：① 用 Sideloadly / AltStore 把 `dist/TVBox-unsigned.ipa` 装到真机，验证播放、Python 运行时启动与 XBPQ 解析；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
+- **建议下一步**：① 用 Sideloadly / AltStore 把 `dist/TVBox-unsigned.ipa` 装到真机，验证新界面与播放、Python 运行时启动、XBPQ 解析；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
 
 ## 合规提示
 
