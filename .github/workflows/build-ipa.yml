@@ -42,6 +42,59 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Smoke test on iOS Simulator
+        continue-on-error: true
+        run: |
+          set -u
+          APP="build-sim/Build/Products/Debug-iphonesimulator/TVBox.app"
+          echo "APP=$APP"
+          ls -d "$APP" || exit 1
+          UDID=$(xcrun simctl list devices available | grep -E '^[[:space:]]+iPhone' | head -1 | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/')
+          echo "SIM_UDID=$UDID"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p sim-report
+          xcrun simctl launch --console-pty "$UDID" com.example.tvbox > sim-report/console.log 2>&1 &
+          LPID=$!
+          sleep 12
+          xcrun simctl io "$UDID" screenshot sim-report/shot1.png 2>/dev/null || true
+          sleep 10
+          if kill -0 "$LPID" 2>/dev/null; then
+            echo "STATE: ALIVE after 22s"
+          else
+            echo "STATE: EXITED before 22s (crashed?)"
+          fi
+          xcrun simctl io "$UDID" screenshot sim-report/shot2.png 2>/dev/null || true
+          sleep 6
+          if kill -0 "$LPID" 2>/dev/null; then
+            echo "STATE: ALIVE after 28s"
+            kill "$LPID" 2>/dev/null || true
+          else
+            echo "STATE: EXITED before 28s (crashed?)"
+          fi
+          xcrun simctl terminate "$UDID" com.example.tvbox 2>/dev/null || true
+          echo "===== console (tail) ====="
+          tail -c 8000 sim-report/console.log || true
+          echo "===== crash reports ====="
+          ls -lat ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -12 || true
+          mkdir -p sim-report/crash
+          for f in ~/Library/Logs/DiagnosticReports/TVBox*; do
+            [ -f "$f" ] && cp "$f" sim-report/crash/ 2>/dev/null || true
+          done
+          for f in sim-report/crash/*; do
+            [ -f "$f" ] && { echo "--- $f"; head -c 5000 "$f"; echo; }
+          done
+          exit 0
+
+      - name: Upload simulator smoke report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-smoke-report
+          path: sim-report
+          if-no-files-found: warn
+
       - name: Build unsigned device app
         run: |
           xcodebuild \
