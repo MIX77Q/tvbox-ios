@@ -110,6 +110,7 @@ research/                          分析脚本、测试原型与样例（不参
   pyspider_smoke.py                4 个不同类型蜘蛛的功能冒烟
   pyspider_lxml_smoke.py           9 个 lxml/pyquery 站点的 home/category 冒烟
   lxml_test.py                     lxml/pyquery 兼容层 71 条断言
+  simulate_python_phase.sh         用真实支持包 + rsync/plutil 替身跑 install_python_runtime.sh，验证构建阶段逻辑
   xbpq/xbpq_dsl.py, xbpq_engine_proto.py, rules/*.json, XBPQ_deobf.java
   samples/test_run.mjs, test_bundle.mjs, bootstrap.js   drpy2 Node mock 宿主
   tvbox-py/sources/…               184 个测试用 Python 蜘蛛源码
@@ -130,7 +131,32 @@ brew install xcodegen && xcodegen generate
 open TVBox.xcodeproj                       # 选 Team / 改 Bundle ID 后真机运行
 ```
 
-注意：`project.yml` 引用了 `Vendor/Python.xcframework`，**必须先执行 fetch 脚本**再 `xcodegen generate`。本仓库开发环境为 Windows，`ios/` 代码仅通过 `tree-sitter-swift` 语法检查（0 错误）与 Python/Node 侧原型实测，**首次 Xcode 构建可能仍需修少量编译问题**（尤其 `tvbox_py.c` 的 Python C API 调用、`project.yml` 的 framework 嵌入与构建脚本阶段顺序）。
+注意：`project.yml` 引用了 `Vendor/Python.xcframework`，**必须先执行 fetch 脚本**再 `xcodegen generate`。
+
+### 已经做完的编译前检查（本机无 Xcode，用替代手段验证）
+
+| 检查对象 | 手段 | 结果 |
+| --- | --- | --- |
+| `tvbox_py.c`（Python C 桥接） | 下载 NuGet 上的 CPython 3.13.14 Windows 头文件与导入库，用 `zig cc` 编译（`-std=c11 -Wall -Wextra -Wpedantic`） | **通过，0 警告**：`PyConfig_InitPythonConfig` / `PyConfig_SetBytesString` / `Py_InitializeFromConfig` / `PySys_GetObject` / `PyGILState_Ensure` / `PyEval_SaveThread` 等在 3.13 头文件中均存在且签名匹配 |
+| `install_python_runtime.sh`（构建阶段安装 Python 运行时） | `research/simulate_python_phase.sh`：真实 3.13-b20 支持包 + `rsync`/`plutil` 替身，模拟 `SRCROOT` 与 `CODESIGNING_FOLDER_PATH`，跑 3 个场景（模拟器 `arm64 x86_64`、重复构建、设备 `arm64`） | **3 个场景全部通过**：68 个 `lib-dynload/*.so` → `Frameworks/*.framework`（68 个 `.fwork`、0 个残留 `.so`），`Info.plist` 的 `CFBundleExecutable` / `CFBundleIdentifier`（`com.example.tvbox.-heapq`）正确，`site-packages` 22 项就位。脚本已按官方 `install_dylib` 对齐：bundle id 下划线转连字符、`plutil -replace`、`codesign -o runtime` |
+| 自研 Python 模块（21 个：`tvbox_bridge`、`base/spider`、AES、Crypto/cryptography/lxml/pyquery 兼容层） | `py_compile` | 21/21 通过；行为另有 `research/lxml_test.py` 71 条断言与 4 类站点冒烟 |
+| Swift 源码（23 个文件约 5.4k 行） | `tree-sitter-swift` 解析 + 交叉核对：4 个引擎均满足 `SpiderEngine` 签名、`SiteKind` 的 `switch` 穷尽、`Vod`/`VodDetail`/`PlayResolution`/`Episode` 初始化参数、`stats` 7 元组使用点、`JSONValue` 的 case 与访问器 | 语法 0 错误；**类型检查/链接仍需 Xcode** |
+| `Info.plist`、`project.yml`、`build-ipa.yml`、两个 `.sh` | `plistlib`、PyYAML、`sh -n` | 全部通过 |
+
+仍未验证（必须 macOS）：Swift 完整类型检查与 UIKit/SwiftUI/AVFoundation/CryptoKit 链接、`Python.xcframework` 的嵌入与真机/模拟器实际运行。
+
+已知边界：模拟器 `ARCHS` 同时含 `arm64 x86_64` 时两个切片的 `.so` 同名，后解压的会覆盖前一个（与官方脚本行为一致），此时 framework 只含后者架构；CI 的模拟器步骤是 Debug + 通用目标（Apple Silicon runner 上即 `arm64`），不受影响。若在 Intel Mac 上做双架构 Release 模拟器构建，请显式指定 `ARCHS=x86_64`（或 `ONLY_ACTIVE_ARCH=YES`）。
+
+### 推到 GitHub 触发首次真实编译
+
+工作区已在本地初始化 Git 并提交（分支 `main`）：
+
+```bash
+git remote add origin https://github.com/<你的账号>/<仓库名>.git
+git push -u origin main
+```
+
+推送后 Actions 会自动运行 **Build unsigned iOS IPA**（也可在 Actions 页手动 Run workflow），完成后在该次运行的 Artifacts 里下载 `TVBox-unsigned-ipa`。若首轮失败，把失败步骤的日志（尤其 *Compile check (iOS Simulator)*）贴出来，即可照着报错修 Swift 编译问题。
 
 ## 已知限制与路线图
 
@@ -138,7 +164,7 @@ open TVBox.xcodeproj                       # 选 Team / 改 Bundle ID 后真机�
 - **Python 侧**：Jython/T4（12 个）、依赖本地代理的源、1 个 `init` 在线失败；`lxml` 兼容层只覆盖 XPath 子集（蜘蛛用到命名空间、XSLT、XSD 等高级特性时会失败）；iOS 上 `requests` 依赖 Python 自带 `_ssl`（OpenSSL），个别站点证书/协议兼容性可能与桌面不同；`socket.setdefaulttimeout(20)` 兜底，卡死的蜘蛛受 45–60 秒超时保护；部分蜘蛛自行把 `session.trust_env` 设为 `False`，会绕过系统代理直连（iOS 端无影响，仅影响在受限网络里做冒烟测试）。
 - **XBPQ**：长尾规则字段（见上）与部分站点特殊结构可能解析为空；站长改版会导致规则过期（飞快.json 即为例）。
 - **播放**：AVPlayer 仅支持系统解封装格式；不注入 `Referer` 到网页嗅探；无弹幕/字幕/投屏。
-- **建议下一步**：① 在 Mac/CI 上跑通首次编译并按报错修正（当前最大未知项）；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
+- **建议下一步**：① 推送到 GitHub Actions（或 Mac 本地）跑通首次编译并按报错修正——这是当前唯一没验证过的大块；② 收集真实 XBPQ 站点解析为空的样本，对照 `research/xbpq/rules` 调 DSL；③ 为 Python 蜘蛛补 `localProxy` 本地 HTTP 服务（仅 3 个站点用到，优先级低）；④ 其余 127 个 Java `csp_*` 蜘蛛逐类手写（分布分散：`csp_Bili` 11、`csp_PanWebShare` 10、`csp_AppV7` 9 …）。
 
 ## 合规提示
 
