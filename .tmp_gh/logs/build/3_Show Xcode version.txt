@@ -1,0 +1,6 @@
+﻿2026-12-28T23:05:16.4601110Z ##[group]Run xcodebuild -version
+2026-12-28T23:05:16.4602580Z [36;1mxcodebuild -version[0m
+2026-12-28T23:05:16.4655040Z shell: /bin/bash -e {0}
+2026-12-28T23:05:16.4656090Z ##[endgroup]
+2026-12-28T23:05:16.7222400Z Xcode 16.4
+2026-12-28T23:05:16.7229970Z Build version 16F6

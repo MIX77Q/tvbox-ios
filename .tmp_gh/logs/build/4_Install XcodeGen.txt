@@ -1,0 +1,10 @@
+﻿2026-12-28T23:05:16.7366170Z ##[group]Run brew install xcodegen
+2026-12-28T23:05:16.7392640Z [36;1mbrew install xcodegen[0m
+2026-12-28T23:05:16.7462830Z shell: /bin/bash -e {0}
+2026-12-28T23:05:16.7463670Z ##[endgroup]
+2026-12-28T23:05:20.4235060Z [32m==>[0m [1mDownloading bottle manifests[0m
+2026-12-28T23:05:20.4286240Z ✔︎ Bottle Manifest xcodegen (2.49.1)
+2026-12-28T23:05:20.4962790Z [32m==>[0m [1mFetching downloads for: [32mxcodegen[39m[0m
+2026-12-28T23:05:23.3371310Z ✔︎ Bottle xcodegen (2.49.1)
+2026-12-28T23:05:23.3475340Z [34m==>[0m [1mPouring xcodegen--2.49.1.arm64_sequoia.bottle.tar.gz[0m
+2026-12-28T23:05:24.5205070Z 🍺  /opt/homebrew/Cellar/xcodegen/2.49.1: 38 files, 9.8MB

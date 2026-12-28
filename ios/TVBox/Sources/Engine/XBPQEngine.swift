@@ -14,6 +14,9 @@ import CryptoKit
 /// `research/xbpq/xbpq_engine_proto.py` 原型上对真实站点验证过主流程（列表 / 详情 / 选集 / 播放）。
 actor XBPQEngine: SpiderEngine {
 
+    /// 进程内共享实例（规则缓存跨调用复用）。
+    static let shared = XBPQEngine()
+
     fileprivate static let uaMobile = "Mozilla/5.0 (Linux; Android 12; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     fileprivate static let uaPC = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     fileprivate static let uaIOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1"

@@ -1,0 +1,21 @@
+﻿2026-12-28T23:05:24.5478780Z ##[group]Run mkdir -p ios/Vendor
+2026-12-28T23:05:24.5479390Z [36;1mmkdir -p ios/Vendor[0m
+2026-12-28T23:05:24.5480630Z [36;1mcurl -fL --retry 3 -o "$RUNNER_TEMP/pyios.tar.gz" \[0m
+2026-12-28T23:05:24.5482590Z [36;1m  "https://github.com/beeware/Python-Apple-support/releases/download/3.13-b20/Python-3.13-iOS-support.b20.tar.gz"[0m
+2026-12-28T23:05:24.5483500Z [36;1mtar -xzf "$RUNNER_TEMP/pyios.tar.gz" -C ios/Vendor Python.xcframework[0m
+2026-12-28T23:05:24.5484290Z [36;1mls ios/Vendor/Python.xcframework[0m
+2026-12-28T23:05:24.5568420Z shell: /bin/bash -e {0}
+2026-12-28T23:05:24.5568910Z ##[endgroup]
+2026-12-28T23:05:24.6832140Z   % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+2026-12-28T23:05:24.6870360Z                                  Dload  Upload   Total   Spent    Left  Speed
+2026-12-28T23:05:24.6872740Z 
+2026-12-28T23:05:24.8705570Z   0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+2026-12-28T23:05:24.8743390Z   0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+2026-12-28T23:05:25.3792240Z 
+2026-12-28T23:05:25.8464640Z  31 32.9M   31 10.4M    0     0  15.0M      0  0:00:02 --:--:--  0:00:02 15.0M
+2026-12-28T23:05:25.8465660Z 100 32.9M  100 32.9M    0     0  28.2M      0  0:00:01  0:00:01 --:--:-- 48.0M
+2026-12-28T23:05:27.0677840Z build
+2026-12-28T23:05:27.0679610Z Info.plist
+2026-12-28T23:05:27.0680260Z ios-arm64
+2026-12-28T23:05:27.0689010Z ios-arm64_x86_64-simulator
+2026-12-28T23:05:27.0691520Z lib

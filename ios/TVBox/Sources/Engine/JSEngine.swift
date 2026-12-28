@@ -35,7 +35,7 @@ final class JSBundler {
 
     func bundle() throws -> String {
         let mainKey = mainURL.absoluteString
-        let transformedMain = try transform(code: mainCode, base: mainURL, selfKey: mainKey)
+        let transformedMain = transform(code: mainCode, base: mainURL, selfKey: mainKey)
 
         var script = "var __mods = {};\n"
         for key in order {

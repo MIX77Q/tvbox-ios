@@ -1,0 +1,17 @@
+{
+  "total_count": 1,
+  "workflows": [
+    {
+      "id": 472217704,
+      "node_id": "W_kwDOWllWQc4cJXho",
+      "name": "Build unsigned iOS IPA",
+      "path": ".github/workflows/build-ipa.yml",
+      "state": "active",
+      "created_at": "2026-12-29T07:00:02.000+08:00",
+      "updated_at": "2026-12-29T07:00:02.000+08:00",
+      "url": "https://api.github.com/repos/MIX77Q/tvbox-ios/actions/workflows/472217704",
+      "html_url": "https://github.com/MIX77Q/tvbox-ios/blob/main/.github/workflows/build-ipa.yml",
+      "badge_url": "https://github.com/MIX77Q/tvbox-ios/workflows/Build%20unsigned%20iOS%20IPA/badge.svg"
+    }
+  ]
+}

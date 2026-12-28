@@ -1,0 +1,129 @@
+{
+  "total_count": 1,
+  "jobs": [
+    {
+      "id": 162099754786,
+      "run_id": 52404122892,
+      "workflow_name": "Build unsigned iOS IPA",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/MIX77Q/tvbox-ios/actions/runs/52404122892",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOWllWQc8AAAAlveX3Ig",
+      "head_sha": "5a6187566b8905e5e76fe6179f55a05beadc22ba",
+      "url": "https://api.github.com/repos/MIX77Q/tvbox-ios/actions/jobs/162099754786",
+      "html_url": "https://github.com/MIX77Q/tvbox-ios/actions/runs/52404122892/job/162099754786",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-28T23:00:07Z",
+      "started_at": "2026-12-28T23:05:11Z",
+      "completed_at": "2026-12-28T23:06:18Z",
+      "name": "build",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-28T23:05:13Z",
+          "completed_at": "2026-12-28T23:05:14Z"
+        },
+        {
+          "name": "Checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-28T23:05:14Z",
+          "completed_at": "2026-12-28T23:05:16Z"
+        },
+        {
+          "name": "Show Xcode version",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-28T23:05:16Z",
+          "completed_at": "2026-12-28T23:05:16Z"
+        },
+        {
+          "name": "Install XcodeGen",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-28T23:05:16Z",
+          "completed_at": "2026-12-28T23:05:24Z"
+        },
+        {
+          "name": "Fetch Python-Apple-support (Python.xcframework)",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-28T23:05:24Z",
+          "completed_at": "2026-12-28T23:05:27Z"
+        },
+        {
+          "name": "Generate Xcode project",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-28T23:05:27Z",
+          "completed_at": "2026-12-28T23:05:27Z"
+        },
+        {
+          "name": "Compile check (iOS Simulator)",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 7,
+          "started_at": "2026-12-28T23:05:27Z",
+          "completed_at": "2026-12-28T23:06:12Z"
+        },
+        {
+          "name": "Build unsigned device app",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 8,
+          "started_at": "2026-12-28T23:06:12Z",
+          "completed_at": "2026-12-28T23:06:12Z"
+        },
+        {
+          "name": "Package IPA",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-28T23:06:12Z",
+          "completed_at": "2026-12-28T23:06:12Z"
+        },
+        {
+          "name": "Upload IPA artifact",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 10,
+          "started_at": "2026-12-28T23:06:12Z",
+          "completed_at": "2026-12-28T23:06:12Z"
+        },
+        {
+          "name": "Post Checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 20,
+          "started_at": "2026-12-28T23:06:12Z",
+          "completed_at": "2026-12-28T23:06:14Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 21,
+          "started_at": "2026-12-28T23:06:14Z",
+          "completed_at": "2026-12-28T23:06:15Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/MIX77Q/tvbox-ios/check-runs/162099754786",
+      "labels": [
+        "macos-15"
+      ],
+      "runner_id": 1000000002,
+      "runner_name": "GitHub Actions 1000000002",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}
