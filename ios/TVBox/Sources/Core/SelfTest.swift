@@ -45,6 +45,7 @@ enum SelfTest {
     }
 
     static func run() async {
+        PyRuntime.verboseLogging = true
         emit("SELFTEST begin")
         let fm = FileManager.default
         let res = Bundle.main.resourceURL?.path ?? ""

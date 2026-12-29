@@ -10,7 +10,15 @@ final class PyRuntime: @unchecked Sendable {
     private var started = false
     private var startError: String?
 
+    /// 自检模式（`-tvbox-selftest`）下把启动阶段写到 stderr，便于在 CI 日志里定位问题。
+    static var verboseLogging = false
+
     private init() {}
+
+    private func trace(_ message: String) {
+        guard PyRuntime.verboseLogging else { return }
+        FileHandle.standardError.write(Data("[PyRuntime] \(message)\n".utf8))
+    }
 
     // MARK: - 路径
 
@@ -45,8 +53,10 @@ final class PyRuntime: @unchecked Sendable {
             startError = "未找到内置 Python 运行时（Resources/python/lib/python3.x）。请确认已执行 XcodeGen 生成的构建脚本 install_python_runtime.sh，并已下载 Vendor/Python.xcframework。"
             throw EngineError.message(startError ?? "")
         }
+        trace("ensureStarted: home=\(paths.home) sitePackages=\(paths.sitePackages)")
         var errorBuffer = [CChar](repeating: 0, count: 1024)
         let code = tvbox_py_start(paths.home, paths.sitePackages, &errorBuffer, Int32(errorBuffer.count))
+        trace("ensureStarted: tvbox_py_start -> \(code)")
         guard code == 0 else {
             let detail = String(cString: errorBuffer)
             startError = "Python 运行时启动失败：\(detail)"
@@ -54,16 +64,20 @@ final class PyRuntime: @unchecked Sendable {
         }
         try? FileManager.default.createDirectory(atPath: paths.dataDir, withIntermediateDirectories: true)
         if let pointer = tvbox_py_init(paths.dataDir) {
+            trace("ensureStarted: tvbox_py_init -> \(String(cString: pointer).prefix(120))")
             tvbox_py_free(pointer)
         }
         started = true
+        trace("ensureStarted: done")
     }
 
     // MARK: - 调用
 
     /// 调用 tvbox_bridge.tvbox_run，返回其中的 data 字段；桥接层报错时抛出 EngineError。
     func run(key: String, api: String, source: String, ext: String, action: String, params: String, timeout: TimeInterval = 45) async throws -> JSONValue {
+        trace("run action=\(action): ensureStarted")
         try ensureStarted()
+        trace("run action=\(action): dispatching to work queue")
         let raw: String = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             let resumer = FirstResumer<String>(continuation)
             let queue = workQueue
@@ -83,6 +97,7 @@ final class PyRuntime: @unchecked Sendable {
             }
         }
 
+        trace("run action=\(action): raw reply \(raw.count) chars: \(raw.prefix(180))")
         guard let data = raw.data(using: .utf8), let value = try? JSONDecoder().decode(JSONValue.self, from: data) else {
             throw EngineError.message("Python 桥接返回的内容无法解析")
         }
