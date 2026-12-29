@@ -2,7 +2,43 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.3.0**，模拟器编译检查 + 启动自检 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.3.0，未签名，需 Sideloadly / AltStore 自签安装）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.4.0**，模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 逐页 UI 截图 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.4.0，未签名，需 Sideloadly / AltStore 自签安装）
+
+## v1.4.0：4K 解码层面排查工具 + 全量逻辑/UI 自检
+
+### 1. 解码器层面：播放前探测（`Core/MediaProbe.swift`）
+
+每次播放前（HLS 除外）先用 `AVURLAsset` 异步读轨信息，写进诊断日志，并拦下已知原生播放器处理不了的组合：
+
+| 探测项 | 来源 | 处理 |
+| --- | --- | --- |
+| 视频编码 fourcc | `CMFormatDescriptionGetMediaSubType`（`hvc1` / `hev1` / `avc1` / `av01` / `vp09` / `mp4v` …） | `av01`/`vp09`/`mp4v` 等直接提示「编码不支持，换线路/清晰度」，不再交给 AVPlayer 硬解 |
+| `hev1` 标记的 HEVC | 同上 | Apple 播放器只支持 `hvc1`，给出明确提示（这类 MP4 在国区「4K 网盘」资源里很常见） |
+| 位深 / 色彩传递函数（HDR） | `kCMFormatDescriptionExtension_BitsPerComponent`、`..._TransferFunction`（PQ / HLG） | 设备 `AVPlayer.eligibleForHDRPlayback == false` 时提示不支持 HDR |
+| 分辨率 / 帧率 / 音频编码 / 时长 | `CMVideoFormatDescriptionGetDimensions`、`nominalFrameRate`、音频轨 fourcc | 记入日志；≥3000px 标注 `[4K]` |
+
+探测失败（网络/容器异常）不拦截，交给 AVPlayer 自己尝试并报错；`PlayURL` 判定为 m3u8 的跳过探测。
+
+### 2. 应用内诊断日志 + 崩溃现场（`Core/Diagnostics.swift`、`Core/tvbox_crash.c`）
+
+- 日志目录 `Documents/TVBoxLogs/`，`Info.plist` 开启 `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` → 可在「文件」App → 我的 iPhone → TVBox 里直接看到，也可在 **设置 → 诊断日志** 里查看并「分享诊断日志」。
+- `playback.log`（≤400KB 自动轮转）记录：每次播放的短地址（query 只记长度，不落 token）、请求头 key、探测结果（编码/分辨率/位深/HDR/帧率/音频/时长）、`item ready / FAILED`、`AVPlayerItemErrorLog` / `AVPlayerErrorLog`（HTTP 状态、errorDomain、errorComment）、切集与退出时的位置。
+- 崩溃现场：`tvbox_crash.c` 安装 `SIGSEGV/SIGBUS/SIGABRT/SIGILL/SIGFPE/SIGSYS/SIGTRAP` 处理器，崩溃时把「信号号 + 当时阶段（probe / starting / ready / failed …）+ `backtrace` 符号」写进预先打开的 `crash-pending.txt`；`NSSetUncaughtExceptionHandler` 记录 ObjC 异常。下次启动自动归档为 `crash-<时间>.txt`（保留最近 3 份）。
+- **若 4K 仍闪退**：装 v1.4.0 → 复现 → 打开 **设置 → 诊断日志 → 分享诊断日志** 发出来。`playback.log` 里 `probe:` 那一行就是该视频的编码/位深/HDR，`crash-*.txt` 里有信号与调用栈，能直接区分是「解码器崩溃」还是「内存被杀（无 crash 文件、日志停在某一步）」。
+
+### 3. 逻辑自检（`-tvbox-selftest`，CI 每次跑）
+
+`SelfTest.run()` 在首页启动时跑完内嵌 Python 四步后，再执行 50+ 条断言，逐条输出 `CHECK PASS/FAIL`，末尾输出 `SELFTEST logicSummary = ok|failed(n)`：JSONSanitizer（注释/尾随逗号）、JSONValue 各访问器与编码回环、`PlayListParser`（线路/剧集/无 `$` 命名/空输入/默认线路名）、`PlayURL.isDirect`、`resolveURLString`/`normalizeExtString`、`HTMLUtils.strip`、`playerTimeText`/`progressPercent`/`ratingOf`、`LiveParser`（M3U/TXT）、`TVBoxConfig` 解析与 `stats` 七元组、`EngineContext.resolvedAPI/resolvedExt`、XBPQ DSL（`evalField` 属性/文本、`md5Hex`、`base64Decode`、`splitTop`、`subExtractAll`）、`MediaInspector` 编码判定、`Diag.shortURL` 脱敏。
+
+### 4. UI 逐页自检（CI 截图）
+
+`-tvbox-ui-probe=<page>` 用假数据盖上指定页面，CI 依次安装启动并截图 7 张：`home / detail / player / settings / records / following / search`，连同控制台、`crash`、App 内 `Documents/TVBoxLogs` 一起作为 `simulator-smoke-report` 产物。播放页探针用 CI 现场用 `AVAssetWriter` 生成的 6 秒 H.264 测试视频（`probe.mp4`）真实走一遍「探测 → 播放 → 解码渲染」，并在自检模式下保持控制条可见以便截图核对。
+
+### 5. 顺手修的逻辑问题
+
+- 首页 Hero 轮播原来用 `Timer.publish` 作为 View 存储属性，每次 body 重算都会新建 publisher 重置计时；改为 `.task(id:)` 循环，剧集数或首条变化时才重启。
+- `AppStore.load()`：存档文件存在但解码失败（旧版本/损坏）时原来会让 `entries` 保持为空、首页卡在「还没有配置源」；现在会备份为 `state.json.bak` 并回退到预置配置源。
+- 播放页：`loadAndPlay` 引入播放令牌（`playToken`），探测期间退出页面/切集后不会再启动过期的播放任务。
 
 ## v1.3.0：详情页 / 播放页重做，4K 播放闪退处理
 

@@ -480,14 +480,10 @@ struct PlayerView: View {
     }
 
     private func logErrorLogs() {
+        // 只有 AVPlayerItem 有 errorLog()，记录 CoreMedia 层的 HTTP 状态 / errorDomain / errorComment
         if let events = player.currentItem?.errorLog()?.events, !events.isEmpty {
             for event in events.prefix(6) {
                 Diag.log("itemErrorLog status=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "") uri=\(Diag.shortURL(event.uri ?? ""))")
-            }
-        }
-        if let events = player.errorLog()?.events, !events.isEmpty {
-            for event in events.prefix(4) {
-                Diag.log("playerErrorLog status=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "")")
             }
         }
     }
