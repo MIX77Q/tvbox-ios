@@ -1,0 +1,17 @@
+[12-29 13:28:47] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:29:00] selftest: probe=- logicFailed=0 python=true
+[12-29 13:29:22] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:30:15] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:30:16] stage: probe
+[12-29 13:30:16] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/66392073-A11D-4B69-8AAA-39FE8C584DE1/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0
+[12-29 13:30:17] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-29 13:30:17] stage: starting
+[12-29 13:30:18] stage: ready
+[12-29 13:30:18] item ready dur=6.0
+[12-29 13:31:13] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:31:35] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:32:06] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:32:27] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:32:56] ===== launch v1.5.0(7) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 13:33:00] orientation: request mask=8 allowedLandscape=true from=1
+[12-29 13:33:02] orientation: request mask=2 allowedLandscape=false from=3

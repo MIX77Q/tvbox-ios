@@ -2,7 +2,48 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.4.0**，[run 52446183056](https://github.com/MIX77Q/tvbox-ios/actions/runs/52446183056) 12/12 步全绿：模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 7 页 UI 截图 + 解码器探测链路 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.4.0 build 6，21,192,022 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.4.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.4.0/`
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.5.0**，[run 52527049574](https://github.com/MIX77Q/tvbox-ios/actions/runs/52527049574) 12/12 步全绿：模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.5.0 build 7，22,028,328 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.5.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.5.0/`（v1.4.0 报告保留在 `dist/v1.4.0-自检报告.md`、`dist/ui-probe-v1.4.0/`）
+
+## v1.5.0：全屏播放返回恢复竖屏 + 直播 `$线路名` 后缀修复（参考 MarcoMovie）
+
+### 1. 全屏播放返回后整页残留横屏（修复）
+
+根因：v1.4.0 的 `toggleOrientation()` 直接 `requestGeometryUpdate` 到横屏，退出播放页时没有任何地方把方向收回来；而 `Info.plist` 允许 iPhone 横屏，于是全屏返回后首页 / 详情 / 设置全都停在横屏。
+
+- 新增 `Core/AppOrientation.swift`：`AppDelegate` 通过 `application(_:supportedInterfaceOrientationsFor:)` 统一声明当前允许方向（参考 MarcoMovie `CinemaPlayerViewController` 的 `preferredOrientationMask` 做法）。iPhone 平时只允许竖屏，播放页点「全屏」时临时放开横屏；iPad 继续全方向。
+- 切换方向前遍历 `rootViewController → presentedViewController` 调用 `setNeedsUpdateOfSupportedInterfaceOrientations()`，再 `requestGeometryUpdate`，失败时记录日志；`returnToPortrait()` 在 0.45s 后再兜底检查一次（关闭全屏页转场期间系统可能丢弃几何请求）。
+- `PlayerView`：`toggleOrientation()` 改走 `AppOrientation`；`closePlayer()`（返回按钮）与 `cleanup()`（页面消失兜底）都会把全屏横屏收回来再 dismiss。
+- CI 新增 `-tvbox-ui-probe=rotate`：走真实 `fullScreenCover` 路径执行「进入横屏 → 恢复竖屏 → 关闭」，控制台输出 `ROTATE-PROBE ... sceneOrientation=...`（1 竖屏 / 3、4 横屏），冒烟日志直接能看到每个阶段的方向。
+
+### 2. 直播地址 `$线路名` 后缀导致 404 / CoreMedia 失败（内核修复）
+
+用户日志里反复失败的都是这种地址：
+
+`https://bp-resource-dfl.bestv.cn/148/3/video.m3u8$LR•IPV4•2『线路1』`
+
+`$` 之后是直播源给线路起的标注（clun.top 的 `lib/iptv.m3u` 里 5227 条带 `$` 的地址全是这种），不是地址的一部分；原样交给 AVPlayer 必然 404（带 `?query` 的还会把 query 搅乱，表现为 `CoreMediaErrorDomain 1718449215`）。`LiveParser` 之前把整行当 URL。
+
+- `PlayURL.splitLineSuffix(_:)` / `cleanPlaybackURL(_:)`：拆出干净地址和线路名；仅在 `$` 前是 http(s) 地址且 `$` 后含非 ASCII（`•`、`『』`、中文线路名）时判定为标注，`?token=a$b` 这类真实查询参数不受影响。
+- `LiveParser`：M3U 与 TXT 两种格式都剥离后缀，`LiveChannel.line` 保留线路标注。
+- `PlayListParser`（点播 `名称$地址`）与 `PlayerView.loadAndPlay` / 历史记录在播放入口再兜底清理一次。
+
+### 3. 自检
+
+`SelfTest` 新增 9 条断言：`PlayURL.line-suffix.*`（纯路径后缀 / 带 query 后缀 / 保留 query 里的 `$` / 直链判定）、`PlayListParser.episode-line-suffix`、`LiveParser.line-suffix.*`、`LiveParser.txt-line-suffix`。
+
+### 4. CI 实测结果（v1.5.0，run 52527049574）
+
+详细报告见 `dist/v1.5.0-自检报告.md`，逐页截图见 `dist/ui-probe-v1.5.0/`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**：`AppOrientation.swift`、`PlayerView`、`LiveParser`、`Models`、`SelfTest` 全部编译通过（x86_64 + arm64） |
+| 内嵌 CPython | `3.13.18`；`tvbox_init` + `home / category / detail / play` 四步 OK，`SELFTEST pythonSummary = ok`；bundle 资源 6/6 |
+| 纯逻辑断言 | **67 条实际执行全部 PASS**，0 FAIL，`SELFTEST logicSummary = ok`；新增 9 条线路后缀断言全部 PASS（含 `?key=...&authid=0$LR•IPV4•7『线路1』` 剥离后保留完整 query） |
+| 全屏横屏 → 恢复竖屏（本次核心） | `-tvbox-ui-probe=rotate` 走真实 `fullScreenCover`：`ROTATE-PROBE enter landscape: sceneOrientation=1 mask=2` → `after enter: sceneOrientation=3 mask=24`（横屏）→ `after return portrait: sceneOrientation=1 mask=2` → `after dismiss: sceneOrientation=1 mask=2`；`playback.log` 同步记录 `orientation: request mask=8 allowedLandscape=true from=1` / `orientation: request mask=2 allowedLandscape=false from=3`，**关闭播放页后页面保持竖屏** |
+| UI 探针 | 8 个页面（home/detail/player/settings/records/following/search/rotate）全部 `ALIVE`、截图有效、**0 崩溃报告**，`crash-pending.txt` 为 0 字节 |
+| 播放探针 | `probe.mp4` 链路仍正常：`stage: probe` → `probe: avc1 640x360 24.0fps dur=6s problem=none` → `stage: ready` → `item ready dur=6.0` |
+| 设备包 | `1.5.0(7)`，22,028,328 bytes；69 个 `.framework`、68 个 `.fwork`、0 个 `.so`、19 项 `site-packages`、无 `_CodeSignature` |
 
 ## v1.4.0：4K 解码层面排查工具 + 全量逻辑/UI 自检
 
