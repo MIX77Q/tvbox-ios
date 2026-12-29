@@ -196,7 +196,7 @@ final class AppStore: ObservableObject {
     @MainActor
     @discardableResult
     func importRepo(_ repo: RepoLink, from parent: ConfigEntry) async -> String? {
-        let base = HTTP.makeURL(parent.url)
+        guard let base = HTTP.makeURL(parent.url) else { return "父配置地址无效：\(parent.url)" }
         let resolved = resolveURLString(repo.url, base: base).trimmingCharacters(in: .whitespacesAndNewlines)
         guard resolved.lowercased().hasPrefix("http") else {
             return "仓库地址无效：\(repo.url)"
