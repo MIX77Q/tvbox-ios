@@ -741,7 +741,8 @@ final class StreamRelay: NSObject, @unchecked Sendable {
         let chosen = UInt16.random(in: 41000...59000)
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1"), port: NWEndpoint.Port(rawValue: chosen)!)
+        let endpointPort: NWEndpoint.Port = NWEndpoint.Port(rawValue: chosen) ?? .any
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host("127.0.0.1"), port: endpointPort)
         do {
             let listener = try NWListener(using: params)
             listener.newConnectionHandler = { [weak self] conn in
@@ -943,7 +944,7 @@ extension StreamRelay: URLSessionDataDelegate {
         if job.method == "HEAD" {
             job.finished = true
             jobs.removeValue(forKey: dataTask.taskIdentifier)
-            job.conn.send(content: nil, contentComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
+            job.conn.send(content: nil, contentContext: .defaultMessage, isComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
             completionHandler(.cancel)
             return
         }
@@ -969,7 +970,7 @@ extension StreamRelay: URLSessionDataDelegate {
             job.finished = true
             jobs.removeValue(forKey: dataTask.taskIdentifier)
             dataTask.cancel()
-            job.conn.send(content: nil, contentComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
+            job.conn.send(content: nil, contentContext: .defaultMessage, isComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
         }
     }
 
@@ -978,7 +979,7 @@ extension StreamRelay: URLSessionDataDelegate {
         jobs.removeValue(forKey: task.taskIdentifier)
         if !job.finished {
             job.finished = true
-            job.conn.send(content: nil, contentComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
+            job.conn.send(content: nil, contentContext: .defaultMessage, isComplete: true, completion: .contentProcessed { _ in job.conn.cancel() })
             _ = error
         }
     }
