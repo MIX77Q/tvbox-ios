@@ -56,6 +56,7 @@ struct RootView: View {
                 .environmentObject(settings)
         }
         .task {
+            if SelfTest.isRequested { await SelfTest.run() }
             await store.refreshActiveIfNeeded()
             applyStartTabIfNeeded()
         }
