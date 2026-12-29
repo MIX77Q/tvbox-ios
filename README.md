@@ -2,11 +2,81 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.6.0**，[run 52551510133](https://github.com/MIX77Q/tvbox-ios/actions/runs/52551510133) 12/12 步全绿：模拟器编译检查 + 80 条逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.6.0 build 8，22,109,464 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.6.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.6.0/`（历史版本报告：v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.7.0 / VBoxTV**，[run 52597560822](https://github.com/MIX77Q/tvbox-ios/actions/runs/52597560822) 12/12 步全绿：模拟器编译检查 + 93 条逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.7.0 build 10，22,550,493 bytes，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.7.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.7.0/`（历史版本报告：v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v1.7.0：修复夸克 4K 闪退（本机代理流直连播放）、取消 4K 限制、搜索/源检查/多仓源、改名 VBoxTV 与图标
+
+### 1. 4K 闪退根因与修复（保留 4K 原始画质，不做任何清晰度限制）
+
+用户日志（`text.txt`）：
+
+```
+stage: resolve
+resolve start: site=py_src_175b1ad5 flag=夸克无限196集#1 ep=196 4K · 1.2G · MP4
+stage: resolve-done
+resolve done: url=http://127.0.0.1/s/9e3779b1 parse=true headers=1 mem=73MB
+（下一次启动）previous run ended without clean backgrounding ... stage=resolve-done
+```
+
+- **根因**：Python 网盘蜘蛛（玩偶 / 木偶 / 多多等夸克蜘蛛）会在进程内起本地 HTTP 代理，返回 `http://127.0.0.1:<port>/s/<sid>` 作为播放流（蜘蛛返回 `parse: 0`；日志里 `shortURL` 不记端口所以看着像 `127.0.0.1/s/...`）。旧代码 `parse || !PlayURL.isDirect(url)` 因代理地址没有 `.mp4/.m3u8` 后缀，把它误判成「需要解析」→ 详情页走「选择解析方式 / 网页嗅探」或把本机 4K 流塞进 `WKWebView` → 内存被撑爆、进程被系统直接杀掉（无崩溃信号、无 crash 文件，正是日志里的 abnormal session）。
+- **修复**：
+  - `PlayURL.isLoopbackProxy`（`127.0.0.1` / `localhost` / `::1`）、`isNativePlayable`、`requiresParse`：回环代理地址按直链直接交给 AVPlayer，同时尊重蜘蛛显式 `parse=1`。
+  - `PySpiderEngine` / `JSEngine` / `XBPQEngine` 的 `PlayResolution.parse` 统一走 `requiresParse`。
+  - `DetailView.playEpisode` 判定 `needsParse` 时排除回环地址；`openWeb` 遇到回环地址直接转 `startPlayer`（解析面板里点「网页嗅探播放」也一样）；播放页切集用 `isNativePlayable`。
+- **取消 4K 限制**：删除 v1.6.0 的「HLS 4K / HDR 自动选 1080p」开关与 `preferredMaximumResolution`；HLS 主清单只做日志与「原生解不了的编码（AV1 / VP9 / Dolby Vision / VVC / hev1）」拦截，4K / HDR 原样播放。4K 预缓冲仍为 4 秒。
+
+### 2. 搜索优化 + 去掉底部搜索按钮
+
+- `FloatingNavBar` 移除底部独立搜索按钮（首页顶栏搜索图标、详情页「换源」入口保留），底部胶囊改为 5 项：首页 / 记录 / 直播 / 追剧 / 设置。
+- `SearchView` 重写：
+  - **范围切换**：当前配置 / 全部配置（记忆选择，全部配置会聚合所有已加载配置的可搜索站点）。
+  - **搜索历史**：最近 12 条，点按复搜、可清空（本机保存）。
+  - **结果体验**：渐进出结果、站点筛选 chips（带数量）、同站点按 vod id 去重、结果统计（已搜索站点数 / 找到条数 / 耗时 / 失败站点数）、配置名标签、可随时「停止」。
+- 新增 `SearchKit`（关键词清洗 / 去重 / 历史更新）并纳入自检。
+
+### 3. 源检查（新增，设置 → 源检查）
+
+- 并发检测全部配置源与多仓子仓库：URL 可访问性、HTTP 状态、响应耗时、是否有效 TVBox JSON、可解析站点数（采集 / JS / Python / XBPQ 可用数）、直播与解析线路数量。
+- 区分 **正常 / 异常 / 失败**：失败（超时、无法连接、未联网、DNS、TLS 证书、HTTP 非 2xx）；异常（HTML 拦截页、非 JSON、缺少字段、可用站点 0 全部依赖 Java 插件等）；支持重新检查与分享文本结果。
+
+### 4. 多仓源逻辑（新增）
+
+- `TVBoxConfig.repos` 解析 `{"urls":[...]}` / `{"repos":[...]}`（对象 `{name,url}` 或纯 URL 字符串），`isMultiRepo = repos 非空且无 sites`。
+- `AppStore.importRepo`：把子仓库拉取并添加为独立配置源（已存在则直接切换；相对地址按父配置地址补全）。
+- **首页**：当前源是多仓时进入「多仓源」选择页，列子仓库（名称 / 地址 / 已添加或加载中状态），点选即导入并切换。
+- **设置 → 点播**：多仓源显示「多仓子仓库（N）」卡片，可逐个「导入并切换」；源列表与首页源面板状态行显示「多仓 · N 个仓库」。
+
+### 5. VBoxTV 名称 / 应用图标 / 关于页
+
+- `CFBundleDisplayName`、`CFBundleName` → **VBoxTV**（桌面显示名；产物包名仍为 `TVBox.app` 以兼容 CI 路径；设置页品牌卡与关于页同步改为 VBoxTV）。
+- 新增 `ios/TVBox/Resources/Assets.xcassets`：`AppIcon`（1024×1024 蓝紫渐变电视 + 播放图标，`ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon`）与 `AppLogo`（设置/关于页展示）；IPA 内已生成 `AppIcon60x60@2x.png`、`AppIcon76x76@2x~ipad.png` 与 `Assets.car`。
+- 关于页：展示新 logo 与 VBoxTV 名称，**移除原「界面参考 AVBox」说明**；诊断日志路径文案同步改为 `我的 iPhone → VBoxTV → TVBoxLogs`。
+
+### 6. 自检
+
+新增 13 条断言（共 **93 条**）：`PlayURL.loopback / loopback-direct / parse-respected / non-http-not-native`、`config.multi-repo / repos-key / not-multi-repo`、`SearchKit.normalize / dedupe / history / history-limit`、`SourceChecker.summary / empty-summary`。
+
+### 7. CI 实测结果（v1.7.0，run 52597560822）
+
+详细报告见 `dist/v1.7.0-自检报告.md`，逐页截图见 `dist/ui-probe-v1.7.0/`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（x86_64 + arm64）；新增 `SourceCheck.swift`、重写 `SearchView.swift`、`Assets.xcassets` 全部一次编译通过 |
+| 内嵌 CPython | `3.13.18` 四步 OK，`SELFTEST pythonSummary = ok` |
+| 纯逻辑断言 | **93 条实际执行全部 PASS**，0 FAIL（新增 13 条：回环代理 4、多仓 3、搜索 4、源检查汇总 2） |
+| 全屏横屏 → 恢复竖屏 | `ROTATE-PROBE`：enter(1/2) → after enter(3/24) → after return(1/2) → after dismiss(1/2) |
+| UI 探针 | 8 页全部 `ALIVE`、attempt 1 截图全过、0 崩溃；设置页品牌卡显示新 logo + VBoxTV + 「源检查」入口；搜索页显示范围 chips / 停止 / 统计 / 结果网格；底部导航已无搜索圆钮 |
+| 播放探针 | `probe.mp4`：`probe: avc1 640x360 24.0fps dur=6s problem=none` → `stage: ready` → `item ready dur=6.0 mem=33MB` |
+| 设备包 | 显示名 **VBoxTV**；`1.7.0(10)`，22,550,493 bytes；`CFBundleIcons` = AppIcon（`AppIcon60x60@2x.png`、`AppIcon76x76@2x~ipad.png`、`Assets.car`）；69 `.framework` / 68 `.fwork` / 0 `.so` / 19 项 `site-packages` / 无 `_CodeSignature` |
+
+**本轮 CI 排障**：run 42 编译失败 1 处（`Store.importRepo` 里 `HTTP.makeURL` 返回可选未解包）；run 44 首次排队 15 分钟未拿到 `macos-15-intel` runner 被取消（`rerun-failed-jobs` 后 attempt 2 全绿）。
 
 ## v1.6.0：播放页功能扩展 + 退出全屏时序修复 + 4K 防护增强
 
 ### 1. 全屏播放返回后「页面突然变大」/ 尺寸异常（修复）
+
+> 注：本版新增的「HLS 4K/HDR 自动选 1080p」限制已在 v1.7.0 按用户要求移除，4K/HDR 恢复原画播放。
 
 v1.5.0 在 `closePlayer()` 里先请求收回竖屏、紧接着 `dismiss()`；全屏页退场转场与系统旋转动画重叠时，iOS 26/27 上底层页面的缩放 / 尺寸可能残留（返回后详情页等看起来整体变大）。v1.6.0 调整时序：
 
