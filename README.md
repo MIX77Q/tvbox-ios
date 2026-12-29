@@ -2,7 +2,54 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.5.0**，[run 52527049574](https://github.com/MIX77Q/tvbox-ios/actions/runs/52527049574) 12/12 步全绿：模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.5.0 build 7，22,028,328 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.5.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.5.0/`（v1.4.0 报告保留在 `dist/v1.4.0-自检报告.md`、`dist/ui-probe-v1.4.0/`）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.6.0**，[run 52551510133](https://github.com/MIX77Q/tvbox-ios/actions/runs/52551510133) 12/12 步全绿：模拟器编译检查 + 80 条逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.6.0 build 8，22,109,464 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.6.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.6.0/`（历史版本报告：v1.5.0 / v1.4.0 同名目录保留）
+
+## v1.6.0：播放页功能扩展 + 退出全屏时序修复 + 4K 防护增强
+
+### 1. 全屏播放返回后「页面突然变大」/ 尺寸异常（修复）
+
+v1.5.0 在 `closePlayer()` 里先请求收回竖屏、紧接着 `dismiss()`；全屏页退场转场与系统旋转动画重叠时，iOS 26/27 上底层页面的缩放 / 尺寸可能残留（返回后详情页等看起来整体变大）。v1.6.0 调整时序：
+
+- 先 `returnToPortrait()` 收回竖屏，等待旋转动画走完（0.42s）再 `dismiss()`；
+- `cleanup()` 里新增兜底 `AppOrientation.finishPlayerSession()`：无条件收回横屏支持，若场景仍在横屏则补一次竖屏请求，避免异常退出路径把横屏状态漏到其他页面。
+
+### 2. 播放页功能扩展（`PlayerView` + 新增 `PlayerGestureOverlay.swift`）
+
+- **手势**：单击显隐控制条；双击左 / 右半屏快退 / 快进 10 秒；横向拖动进度（视频时长 25% 映射为 30~180 秒，带时间 HUD）；左半屏上下滑调屏幕亮度、右半屏上下滑调系统音量（`MPVolumeView` 隐藏滑块）；长按 2 倍速，松开恢复。
+- **进度条**：自绘进度条，显示已缓冲段、已播放段与可拖动圆点（拖动时圆点放大），时间在拖动中实时预览。
+- **倍速**：0.5x / 0.75x / 1.0x / 1.25x / 1.5x / 1.75x / 2.0x / 2.5x / 3.0x，切换时弹 HUD 提示。
+- **更多菜单**：画面比例（适应 / 填充 `AVPlayerLayer.videoGravity`）、画中画（`AVPictureInPictureController`，设备支持时显示；`Info.plist` 增加 `UIBackgroundModes: audio`）、音轨选择、字幕选择（`AVMediaSelectionGroup`，存在轨道时才出现）。
+- **锁定**：顶栏锁定按钮，锁定后隐藏控制条、全屏手势失效，只保留「点击解锁」。
+- **常亮 / 后台**：播放页屏幕常亮（退出恢复原亮度与常亮设置）；支持后台音频与画中画。
+- **手势计算** 抽成纯函数 `PlayerGestureMath`（`clamp` / `seekSpan` / `seekTarget` / `verticalValue`），纳入逻辑自检。
+
+### 3. 4K 闪退防护增强 + 诊断升级
+
+- **HLS 主清单探测**：播放 m3u8 前抓取主清单（5 秒超时，失败不拦截），解析 `#EXT-X-STREAM-INF` 变体（`RESOLUTION` / `CODECS` / `VIDEO-RANGE` / `FRAME-RATE` / `BANDWIDTH`），日志输出 `hls probe: ...` 与 `problem=...`。最高变体为 Dolby Vision / AV1 / VP9 / VVC 时直接拦截；**最高变体是 4K 或 HDR 时默认限制到 1080p**（`AVPlayerItem.preferredMaximumResolution`，开关在 设置 → 播放设置 → 「HLS 4K / HDR 自动选 1080p」，默认开启）。
+- **编码拦截补充**：`dvh1 / dvhe / dva1 / dvav`（Dolby Vision）、`vvc1 / vvi1`（VVC）加入黑名单。
+- **缓冲与请求头**：4K 视频 `preferredForwardBufferDuration` 降为 4 秒（普通 8 秒）；请求头做空白清理后再注入 `AVURLAssetHTTPHeaderFieldsKey`。
+- **解析阶段日志**：详情页点播前后写入 `stage: resolve / resolve-done / resolve-failed`，记录解析结果短地址、`parse` 标记、header 数量与内存占用，用于区分「解析（蜘蛛）阶段崩」与「播放阶段崩」。
+- **内存与异常退出**：`item ready / FAILED / play end` 均记录 `mem=...MB`（`task_vm_info.phys_footprint`）；新增前台会话标记 `session.alive`（退到后台即清除），若下次启动发现上次前台会话既无崩溃信号也没正常退后台，则记录 `previous run ended without clean backgrounding ...`，用来区分 jetsam 内存被杀 / watchdog 与信号崩溃。
+
+### 4. 自检
+
+`SelfTest` 新增断言：HLS 属性解析 / 变体筛选 / 4K HDR / 4K SDR / Dolby 拦截 / 媒体清单不误判、Dolby 与 VVC 编码拦截、`PlayerGestureMath` 5 组手势计算。
+
+### 5. CI 实测结果（v1.6.0，run 52551510133）
+
+详细报告见 `dist/v1.6.0-自检报告.md`，逐页截图见 `dist/ui-probe-v1.6.0/`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**：新增/改动的 9 个 Swift 文件一次编译通过（x86_64 + arm64），0 错误 |
+| 内嵌 CPython | `3.13.18`；四步 OK，`SELFTEST pythonSummary = ok` |
+| 纯逻辑断言 | **80 条实际执行全部 PASS**，0 FAIL，`SELFTEST logicSummary = ok`（新增 13 条：Dolby/VVC 2、HLS 主清单 6、手势计算 5） |
+| 全屏横屏 → 恢复竖屏 | `ROTATE-PROBE` 四行证据：enter(1/2) → after enter(3/24) → after return(1/2) → after dismiss(1/2) |
+| UI 探针 | 8 页（home/detail/player/settings/records/following/search/rotate）全部 `ALIVE`、attempt 1 截图全过、0 崩溃报告；新版播放页控制条（进度条/锁定/更多菜单/倍速胶囊）截图确认渲染正确 |
+| 播放探针 | `probe.mp4`：`probe: avc1 640x360 24.0fps dur=6s problem=none` → `stage: ready` → `item ready dur=6.0 mem=40MB` |
+| 设备包 | `1.6.0(8)`，22,109,464 bytes；`UIBackgroundModes [audio]`；69 `.framework` / 68 `.fwork` / 0 `.so` / 19 项 `site-packages` / 无 `_CodeSignature` |
+
+**本轮 CI 排障**：run 40 attempt 2 跑到第 11 步「Package IPA」时撞上 `timeout-minutes: 30`（xcodegen 安装 ~7 分钟 + 模拟器冒烟 ~14 分钟 + 设备包 ~6.5 分钟，总时长超过 30 分钟）被系统取消；run 41 两次排队 15 分钟拿不到 `macos-15-intel` runner 被取消（注解 `The job was not acquired by Runner of type hosted even after multiple attempts`），`rerun-failed-jobs` 后 attempt 2 拿到 runner 并 12/12 步全绿。已将 `timeout-minutes` 提到 50、xcodegen 已安装则跳过 brew，并放宽冒烟日志的 grep（含 `hls probe` / `hls guard` / `resolve`）。
 
 ## v1.5.0：全屏播放返回恢复竖屏 + 直播 `$线路名` 后缀修复（参考 MarcoMovie）
 
