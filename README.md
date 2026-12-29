@@ -2,7 +2,35 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（v1.2.0，模拟器编译检查 + 未签名设备包，[run 52410682258](https://github.com/MIX77Q/tvbox-ios/actions/runs/52410682258)） · **产物**：`dist/TVBox-unsigned.ipa`（20.9MB，未签名，需 Sideloadly / AltStore 自签安装）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.2.1**，模拟器编译检查 + 模拟器启动自检 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.2.1，未签名，需 Sideloadly / AltStore 自签安装）
+
+## v1.2.1：修复「进入 App 即闪退」
+
+**现象**：真机安装 v1.2.0 后进入即退出（无提示）。
+
+**定位过程**：先排除静态原因（源码无强制解包；IPA 内主程序与 `Python.framework` 均为 `arm64`、平台 `iOS`；`@rpath/Python.framework/Python` 与 rpath `@executable_path/Frameworks` 正确）。随后给 CI 加了「iOS 模拟器冒烟」：`simctl` 安装 → 启动 → 截屏 + 回收 `DiagnosticReports`；并给 App 加了启动自检开关 `-tvbox-selftest`（仅带此参数才执行），在模拟器里真正跑一遍内嵌 Python。结果**在模拟器里复现了同样的崩溃**：`EXC_BAD_ACCESS (SIGSEGV)`，`far=0x10`，`faultingThread=4`（非主线程）。
+
+**根因**：`Sources/PythonBridge/tvbox_py.c` 的 `call_bridge()` 在 `PyGILState_Ensure()` **之前**调用 `pack_args()`（内部是 `PyTuple_New` / `PyUnicode_DecodeUTF8` 等 Python C API）。`tvbox_py_start()` 末尾已用 `PyEval_SaveThread()` 释放 GIL，此后在无 GIL / 无线程状态的情况下碰 Python C API 属于未定义行为，直接段错误。触发路径：首次启动 → 拉到 `tvbox-py` 配置 → 首页站点是 `.py` 蜘蛛 → 启动内嵌 Python → `tvbox_py_init` → 崩溃（进入后约 1–3 秒），表现即「进入就闪退」。任何使用 `.py` 站点的配置都会在打开该站点时崩。
+
+**修复**：
+- `call_bridge(func_name, count, values)` 改为**先 `PyGILState_Ensure()`，再在 GIL 内构造参数元组**、调用、释放；运行时就绪前直接返回错误 JSON，不碰 Python 对象。
+- 增加分阶段日志（`[tvbox_py] start: …`、`[PyRuntime] …`，仅自检模式输出），便于以后定位。
+- 版本升到 **1.2.1（build 4）**。
+
+**验证（CI 模拟器，Debug）**：
+
+```
+SELFTEST python home OK = {"class":[{"type_id":"1","type_name":"电影"}]}
+SELFTEST python category OK = {"list":[{"vod_name":"自检影片", …}]}
+SELFTEST python detail OK = {"list":[{…"vod_play_from":"线路1","vod_play_url":"第1集$http://example.com/a.m3u8"}]}
+SELFTEST python play OK = {"parse":1,"url":"http://example.com/a.m3u8"}
+SELFTEST python version = 3.13.18 (main, Dec 21 2026, …)
+SELFTEST pythonSummary = ok
+```
+
+启动后 38 秒仍存活、无崩溃报告；`tvbox_py.c` 另用 CPython 3.13.14 真实头文件以 `-std=c11 -Wall -Wextra -Wpedantic` 编译 0 警告。
+
+**CI 新增**（`.github/workflows/build-ipa.yml`）：`Smoke test on iOS Simulator` 步骤——安装 Debug 模拟器包 → `simctl launch --console-pty … -tvbox-selftest` → 第 15/30/38 秒截屏并检查进程存活 → 回收控制台日志与 `~/Library/Logs/DiagnosticReports/TVBox*.ips`，产物 `simulator-smoke-report`。以后每次推送都会顺带跑一遍内嵌 Python 自检，这类崩溃不会再漏到真机。
 
 ## 界面（v1.2.0：AVBox 风格重做）
 
