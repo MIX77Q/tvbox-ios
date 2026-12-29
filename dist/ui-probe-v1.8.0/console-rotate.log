@@ -1,0 +1,18 @@
+[tvbox_py] start: home=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/983CC162-3FE3-4A14-85EC-A3B109AC6833/TVBox.app/python
+[tvbox_py] start: site-packages=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/983CC162-3FE3-4A14-85EC-A3B109AC6833/TVBox.app/python/lib/python3.13/site-packages
+[tvbox_py] start: PyConfig_InitPythonConfig
+[tvbox_py] start: PyConfig_SetBytesString(home)
+[tvbox_py] start: Py_InitializeFromConfig
+[tvbox_py] start: interpreter ready
+[tvbox_py] start: sys.path updated
+[tvbox_py] start: PyRun_SimpleString done
+[tvbox_py] start: tvbox_bridge imported
+[tvbox_py] start: ok (GIL released)
+[tvbox_py] call tvbox_init
+ROTATE-PROBE enter landscape: sceneOrientation=1 mask=2
+ROTATE-PROBE after enter: sceneOrientation=3 mask=24
+ROTATE-PROBE after return portrait: sceneOrientation=1 mask=2
+[tvbox_py] call tvbox_run action=home
+ROTATE-PROBE after dismiss: sceneOrientation=1 mask=2
+[tvbox_py] call tvbox_run action=category
+com.example.tvbox: 36566

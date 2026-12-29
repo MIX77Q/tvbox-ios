@@ -1,0 +1,28 @@
+[12-29 21:35:50] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:35:56] selftest: probe=- logicFailed=0 python=true
+[12-29 21:36:20] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:36:42] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:36:44] stage: probe
+[12-29 21:36:44] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/983CC162-3FE3-4A14-85EC-A3B109AC6833/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0
+[12-29 21:36:44] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-29 21:36:44] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-29 21:36:44] stage: starting
+[12-29 21:36:45] stage: ready
+[12-29 21:36:45] item ready dur=6.0 mem=24MB
+[12-29 21:37:13] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:37:13] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=24MB ts=12-29 21:36:45
+[12-29 21:37:15] stage: probe
+[12-29 21:37:15] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/983CC162-3FE3-4A14-85EC-A3B109AC6833/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0
+[12-29 21:37:16] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-29 21:37:16] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-29 21:37:16] stage: starting
+[12-29 21:37:16] stage: ready
+[12-29 21:37:16] item ready dur=6.0 mem=37MB
+[12-29 21:37:44] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:37:44] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=37MB ts=12-29 21:37:16
+[12-29 21:38:03] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:38:21] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:38:39] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:39:16] ===== launch v1.8.0(11) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-29 21:39:20] orientation: request mask=8 allowedLandscape=true from=1
+[12-29 21:39:22] orientation: request mask=2 allowedLandscape=false from=3

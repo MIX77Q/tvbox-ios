@@ -2,7 +2,41 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.7.0 / VBoxTV**，[run 52597560822](https://github.com/MIX77Q/tvbox-ios/actions/runs/52597560822) 12/12 步全绿：模拟器编译检查 + 93 条逻辑断言 + 内嵌 Python 自检 + 8 页 UI 截图 + 全屏横屏恢复竖屏回归 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.7.0 build 10，22,550,493 bytes，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.7.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.7.0/`（历史版本报告：v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.8.0 / VBoxTV**，[run 52615080334](https://github.com/MIX77Q/tvbox-ios/actions/runs/52615080334) 12/12 步全绿：模拟器编译检查 + 109 条逻辑断言 + 内嵌 Python 自检 + 9 页 UI 截图（含伪横屏播放页）+ 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.8.0 build 11，22,632,090 bytes，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.8.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.8.0/`（历史版本报告：v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v1.8.0：解码器层 MP4 盒探测 + hev1→hvc1 中继、伪横屏（彻底去掉窗口旋转）、玻璃 UI
+
+### 1. 4K 无法播放：从解码器层拿证据并修复
+
+- **原始 MP4 盒探测**（`Core/StreamRelay.swift`：`MP4RawInspector` / `MP4BoxParser`）：不依赖 AVFoundation 能否打开容器，直接用 Range 读取前 64KB（本地文件用 `FileHandle`），按 `ftyp` / `moov` / `trak` / `mdia` / `hdlr` / `minf` / `stbl` / `stsd` 逐层解析，读取真实编码四字节码、宽高、`hvcC`（profile / tier / level、chroma、位深、参数集数量）、`colr`（PQ / HLG）、`dvcC/dvvC`（Dolby Vision）、音频编码；moov 在文件尾（非 faststart）时从尾部 768KB 回找。
+- **hev1 → hvc1 本地中继**：Apple 播放器只认 `hvc1` 采样描述，x265 默认写 `hev1` 的 4K MP4 会直接 `item FAILED`。新增 `StreamRelay`（Network.framework `NWListener`，只绑定 127.0.0.1 随机端口）把 AVPlayer 的 Range 请求转发到上游（Python 网盘代理或 CDN 直链，自动带上蜘蛛返回的请求头），并在 moov 内的采样描述偏移处把 4 字节 `hev1` 改写为 `hvc1`，其余字节流式透传（206 / `Content-Range` / `Accept-Ranges`，单次响应上限 8MB）；中继不可用自动回退直连。
+- **编码判定更新**：`hev1` 不再拦截（交给中继改写）；`av01` 改为按 `VTIsHardwareDecodeSupported` 判定（A17 Pro 及之后机型放行，其余给出「设备没有 AV1 硬件解码器」提示）；新增 MKV / FLV / TS 容器拦截、`hvcC` 无参数集的 `hev1` 拦截；AVFoundation 读轨探测加 12 秒超时。
+- 日志新增 `box probe: …`（`container / brand / video / profile / 分辨率 / 位深 / tf / hvcC-arrays / audio / size / moov / patches / problem`）与 `box patch: hev1 -> hvc1 via relay`。
+
+### 2. 「页面突然变大」：伪横屏取代窗口旋转
+
+- 旧方案让整个 App 窗口在点全屏时旋转到横屏，退出/返回时再转回竖屏；旋转转场与全屏页退场叠加会让底层 NavigationStack 页面被缩放/尺寸错位。延迟 dismiss 的补丁在真机上仍会复现。
+- 现在 App 窗口始终竖屏：`PlayerView` 点全屏只把播放页内容按「宽高互换 + `rotationEffect(90°)` + 居中」铺满窗口，安全区（灵动岛 / Home 指示条）在横屏时映射成左右内边距；手势坐标随内容一起旋转。进出全屏不再触发任何窗口旋转转场，底层页面不会出现缩放或横屏残留。
+- `AppOrientation` 仅保留给自检探针 `rotate` 做回归；新增探针页 `player-land`（`PlayerView(initialLandscape: true)`）验证横屏布局。
+
+### 3. 玻璃 UI
+
+- 新增 `AppBackdrop`（渐变 + 三团模糊光斑，随深浅色切换）与 `GlassCardModifier`（`.ultraThinMaterial` + 高光渐变 + 细描边 + 柔和投影）；`cardStyle`、`glassCapsule`、底部悬浮导航、详情页圆形按钮与剧集方块、播放页圆形按钮与 HUD 全部改为玻璃材质。
+- `Palette.bg / card / cardHi / stroke` 改为半透明，页面背景透出 `AppBackdrop` 的光斑层次；深色详情页的剧集方块压暗高光，避免在暗底上发灰。
+
+### 4. CI 实测结果（v1.8.0，run 52615080334）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（x86_64 + arm64） |
+| 内嵌 CPython | `3.13.18` 四步 OK，`SELFTEST pythonSummary = ok` |
+| 纯逻辑断言 | **109 条实际执行全部 PASS，0 FAIL**（新增 16 条：MP4 盒解析、hev1 补丁、applyPatches、moov 尾部定位、容器识别、MKV/无参数集 hev1/HDR/AV1 拦截判定） |
+| 播放探针 | `box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none` → `probe: avc1 640x360 24.0fps dur=6s problem=none` → `stage: ready` → `item ready dur=6.0 mem=24MB` |
+| UI 探针 | 9 页（含新增 `player-land`）全部 `ALIVE`、截图 attempt 1 全通过、0 崩溃报告 |
+| 旋转自检探针 | `ROTATE-PROBE`：enter(1/2) → after enter(3/24) → after return(1/2) → after dismiss(1/2) |
+| 设备包 | `1.8.0(11)`，22,632,090 bytes；69 `.framework` / 68 `.fwork` / 0 `.so` / 19 项 `site-packages` / 无 `_CodeSignature`；显示名 VBoxTV + AppIcon |
+
+报告与截图：`dist/v1.8.0-自检报告.md`、`dist/ui-probe-v1.8.0/`。本轮 CI 排障：run 45 `NWConnection.send` 参数标签错误（3 处）→ 修正；run 46 自检 7 条新断言失败（`parseMoov` 未进入完整 moov box 的负载导致找不到 `trak`）→ 修复后 run 47 全绿。
 
 ## v1.7.0：修复夸克 4K 闪退（本机代理流直连播放）、取消 4K 限制、搜索/源检查/多仓源、改名 VBoxTV 与图标
 
