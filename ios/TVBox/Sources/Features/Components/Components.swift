@@ -557,8 +557,8 @@ struct EpisodeTile: View {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(highlighted ? 0.26 : 0.14),
-                                    Color.white.opacity(highlighted ? 0.08 : 0.04)
+                                    Color.white.opacity(highlighted ? 0.18 : 0.07),
+                                    Color.white.opacity(highlighted ? 0.05 : 0.015)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing

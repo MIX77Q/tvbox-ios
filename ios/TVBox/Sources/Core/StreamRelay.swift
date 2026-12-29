@@ -163,7 +163,14 @@ enum MP4BoxParser {
     static func parseMoov(_ moov: Data) -> MoovInfo {
         var info = MoovInfo()
         let top = children(moov, from: 0, to: moov.count)
-        let traks = top.filter { $0.type == "trak" }
+        // 传进来的可能是整个 moov box（含 8 字节头），也可能只是 moov 的负载：两种都兼容
+        let trakParent = top.first(where: { $0.type == "moov" }) ?? top.first
+        let traks: [Box]
+        if let parent = trakParent, parent.type == "moov" {
+            traks = children(moov, from: parent.payloadStart, to: parent.end).filter { $0.type == "trak" }
+        } else {
+            traks = top.filter { $0.type == "trak" }
+        }
         info.trackCount = traks.count
         for trak in traks {
             let trakChildren = children(moov, from: trak.payloadStart, to: trak.end)
