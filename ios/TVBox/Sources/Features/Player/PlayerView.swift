@@ -414,7 +414,6 @@ struct PlayerView: View {
         // 这并不是地址的一部分，直接请求会 404；播放入口统一剥掉。
         let cleanedURL = PlayURL.cleanPlaybackURL(req.url)
         if cleanedURL != req.url {
-            request.url = cleanedURL
             Diag.log("url: stripped line suffix -> \(Diag.shortURL(cleanedURL))")
         }
         guard let url = HTTP.makeURL(cleanedURL) else {
