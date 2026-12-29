@@ -4,15 +4,65 @@ import UIKit
 // MARK: - 调色板（浅色为主、随系统深浅色自适应）
 
 enum Palette {
-    static let bg = Color.adaptive(light: 0xF2F3F7, dark: 0x0F1116)
-    static let card = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1E25)
-    static let cardHi = Color.adaptive(light: 0xE8EBF1, dark: 0x272B33)
+    /// 半透明底色：让根容器的 `AppBackdrop` 渐变光斑透上来，页面整体呈现玻璃质感
+    static let bg = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(hex: 0x0B0D14).withAlphaComponent(0.62)
+            : UIColor(hex: 0xF3F5FA).withAlphaComponent(0.58)
+    })
+    /// 卡片 / 胶囊的玻璃填充色（半透明，叠加在材质或背景上）
+    static let card = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(hex: 0x1B1E25).withAlphaComponent(0.55)
+            : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.58)
+    })
+    static let cardHi = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(hex: 0x272B33).withAlphaComponent(0.72)
+            : UIColor(hex: 0xE8EBF1).withAlphaComponent(0.62)
+    })
     static let text = Color.adaptive(light: 0x14161B, dark: 0xF3F4F6)
     static let secondary = Color.adaptive(light: 0x6B7280, dark: 0x9BA3AF)
     static let tertiary = Color.adaptive(light: 0x9CA3AF, dark: 0x6B7280)
     static let danger = Color.adaptive(light: 0xE5484D, dark: 0xFF6369)
     static var accent: Color { Color(hex: AppSettings.storedAccentHex) }
-    static let stroke = Color.adaptive(light: 0xDCE1EA, dark: 0x313641)
+    static let stroke = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(hex: 0xFFFFFF).withAlphaComponent(0.14)
+            : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.55)
+    })
+}
+
+/// 全 App 背景：柔和渐变 + 几团模糊光斑，给 `.ultraThinMaterial` 玻璃卡片提供可感知的透光层次。
+struct AppBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: colorScheme == .dark
+                    ? [Color(hex: 0x080A12), Color(hex: 0x10131F), Color(hex: 0x0A0C14)]
+                    : [Color(hex: 0xEDF2FC), Color(hex: 0xF7F3FB), Color(hex: 0xEEF7F6)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color(hex: 0x5B8CFF).opacity(colorScheme == .dark ? 0.34 : 0.42))
+                .frame(width: 360, height: 360)
+                .blur(radius: 70)
+                .offset(x: -130, y: -280)
+            Circle()
+                .fill(Color(hex: 0xA472FF).opacity(colorScheme == .dark ? 0.30 : 0.36))
+                .frame(width: 330, height: 330)
+                .blur(radius: 80)
+                .offset(x: 150, y: 30)
+            Circle()
+                .fill(Color(hex: 0x3ED6C4).opacity(colorScheme == .dark ? 0.22 : 0.30))
+                .frame(width: 300, height: 300)
+                .blur(radius: 80)
+                .offset(x: -70, y: 340)
+        }
+    }
 }
 
 struct AlertMessage: Identifiable {
@@ -47,19 +97,64 @@ func relativeTimeText(_ date: Date) -> String {
 
 // MARK: - 基础组件
 
+/// 玻璃质感卡片修饰器：材质模糊 + 高光渐变 + 细描边 + 柔和投影
+struct GlassCardModifier: ViewModifier {
+    var radius: CGFloat = 20
+    var strong: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(colorScheme == .dark ? 0.10 : (strong ? 0.42 : 0.34)),
+                                    Color.white.opacity(colorScheme == .dark ? 0.02 : 0.06)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    )
+                    .overlay(
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(colorScheme == .dark ? 0.30 : 0.85),
+                                    Color.white.opacity(colorScheme == .dark ? 0.06 : 0.18)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1
+                        )
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.10), radius: 14, y: 6)
+            }
+    }
+}
+
 /// 浅色玻璃胶囊 / 卡片样式
 extension View {
     func glassCapsule() -> some View {
         self
             .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-            .shadow(color: Color.black.opacity(0.10), radius: 12, y: 4)
+            .overlay(
+                Capsule().strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.75), Color.white.opacity(0.20)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 0.9
+                )
+            )
+            .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
     }
 
     func cardStyle(radius: CGFloat = 20) -> some View {
-        self
-            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Palette.card))
-            .shadow(color: Color.black.opacity(0.05), radius: 10, y: 3)
+        modifier(GlassCardModifier(radius: radius))
     }
 }
 
@@ -387,8 +482,19 @@ struct FloatingNavBar: View {
         .padding(.horizontal, 6)
         .frame(height: 64)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+        .overlay(
+            Capsule().strokeBorder(
+                LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.20), Color.white.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 1
+            )
+        )
+        .overlay(
+            Capsule()
+                .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.clear], startPoint: .top, endPoint: .center))
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Color.black.opacity(0.16), radius: 18, y: 8)
+        .shadow(color: Palette.accent.opacity(0.10), radius: 22, y: 4)
     }
 
     private func tabButton(_ tab: AppTab) -> some View {
@@ -443,13 +549,30 @@ struct EpisodeTile: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(highlighted ? Color.white.opacity(0.20) : Color.white.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(highlighted ? Palette.accent : Color.white.opacity(0.06), lineWidth: highlighted ? 1.4 : 0.8)
-            )
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        shape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(highlighted ? 0.26 : 0.14),
+                                    Color.white.opacity(highlighted ? 0.08 : 0.04)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    )
+                    .overlay(
+                        shape.strokeBorder(
+                            highlighted ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(
+                                LinearGradient(colors: [Color.white.opacity(0.38), Color.white.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            ),
+                            lineWidth: highlighted ? 1.4 : 0.9
+                        )
+                    )
+            }
     }
 }

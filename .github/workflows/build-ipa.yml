@@ -228,6 +228,7 @@ jobs:
           # 各页面 UI 探针（假数据）
           run_page detail 14 -tvbox-ui-probe=detail
           run_page player 22 -tvbox-ui-probe=player
+          run_page player-land 22 -tvbox-ui-probe=player-land
           run_page settings 12 -tvbox-ui-probe=settings
           run_page records 12 -tvbox-ui-probe=records
           run_page following 12 -tvbox-ui-probe=following
@@ -257,8 +258,10 @@ jobs:
             echo "--- playback.log (tail) ---"
             tail -c 5000 "$CONTAINER/Documents/TVBoxLogs/playback.log" 2>/dev/null || true
             echo "--- decode / playback diagnostics ---"
-            grep -aE "play start|probe:|hls probe|hls guard|resolve |item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
-              "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -50 || true
+            grep -aE "play start|box probe|box patch|probe:|hls probe|hls guard|resolve |item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
+              "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -60 || true
+            echo "--- box probe summary ---"
+            grep -a "box probe:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -6 || true
             echo "--- orientation log ---"
             grep -a "orientation:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -12 || true
           fi

@@ -85,6 +85,9 @@ struct PlayerView: View {
     @State private var gestureStartValue: Double = 0
     @State private var gesturePreview: Double = 0
     @State private var originalBrightness: CGFloat = 0.5
+    /// 竖屏时的顶部（灵动岛/刘海）与底部（Home 指示条）安全区，伪横屏时映射成左右内边距
+    @State private var notchTop: CGFloat = 0
+    @State private var notchBottom: CGFloat = 0
     @StateObject private var volumeBox = PlayerVolumeBox()
     @StateObject private var layerBox = PlayerLayerBox()
 
@@ -103,10 +106,11 @@ struct PlayerView: View {
 
     private let speedOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
 
-    init(request: PlayRequest, queue: PlayerQueue? = nil) {
+    init(request: PlayRequest, queue: PlayerQueue? = nil, initialLandscape: Bool = false) {
         self.queue = queue
         _request = State(initialValue: request)
         _currentIndex = State(initialValue: request.episodeIndex)
+        _landscape = State(initialValue: initialLandscape)
     }
 
     private var canNextEpisode: Bool {
@@ -122,15 +126,16 @@ struct PlayerView: View {
     // MARK: - Body
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
 
-            PlayerLayerView(player: player, fill: fillVideo) { layer in
-                DispatchQueue.main.async {
-                    handleLayerReady(layer)
+                PlayerLayerView(player: player, fill: fillVideo) { layer in
+                    DispatchQueue.main.async {
+                        handleLayerReady(layer)
+                    }
                 }
-            }
-            .ignoresSafeArea()
+                .ignoresSafeArea()
 
             if errorText == nil {
                 PlayerGestureOverlay(
@@ -165,16 +170,30 @@ struct PlayerView: View {
                     .transition(.opacity)
             }
 
-            HiddenVolumeView(box: volumeBox)
-                .frame(width: 80, height: 24)
-                .opacity(0.01)
-                .allowsHitTesting(false)
+                HiddenVolumeView(box: volumeBox)
+                    .frame(width: 80, height: 24)
+                    .opacity(0.01)
+                    .allowsHitTesting(false)
+            }
+            // 伪横屏：内容按屏幕宽高互换后旋转 90°，铺满竖屏窗口；App 窗口本身始终是竖屏，
+            // 退出全屏 / 返回时不会再有旋转转场导致的页面缩放或横屏残留。
+            .frame(
+                width: landscape ? proxy.size.height : proxy.size.width,
+                height: landscape ? proxy.size.width : proxy.size.height
+            )
+            .rotationEffect(.degrees(landscape ? 90 : 0))
+            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.16), value: hud)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
-        .onAppear { beginIfNeeded() }
+        .onAppear {
+            measureSafeInsets()
+            beginIfNeeded()
+        }
         .onDisappear { cleanup() }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
@@ -233,8 +252,9 @@ struct PlayerView: View {
             Spacer(minLength: 0)
             PlayerCircleButton(icon: "lock.open", size: 38) { lockControls() }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.leading, 14 + (landscape ? notchTop : 0))
+        .padding(.trailing, 14 + (landscape ? notchBottom : 0))
+        .padding(.top, 8 + (landscape ? 0 : notchTop))
         .padding(.bottom, 34)
         .background(
             LinearGradient(colors: [Color.black.opacity(0.72), Color.black.opacity(0.0)], startPoint: .top, endPoint: .bottom)
@@ -336,8 +356,9 @@ struct PlayerView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.leading, 14 + (landscape ? notchTop : 0))
+        .padding(.trailing, 14 + (landscape ? notchBottom : 0))
+        .padding(.bottom, 10 + (landscape ? 0 : notchBottom))
         .padding(.top, 40)
         .background(
             LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.76)], startPoint: .top, endPoint: .bottom)
@@ -623,17 +644,49 @@ struct PlayerView: View {
                         errorText = problem + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
                         return
                     }
-                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K)
+                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K, headers: req.headers)
                 } else {
-                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: false)
+                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: false, headers: req.headers)
                 }
             }
             return
         }
 
-        // 解码器层面探测：读容器轨信息，判定已知不可播的编码组合，同时写入诊断日志
+        // 解码器层面探测（两层）：
+        // 1) 直接读文件字节解析 MP4 box（不依赖 AVFoundation 能否打开容器）：拿到真实编码 / profile / 位深 / HDR / hvcC 参数集，
+        //    hev1 标记的 HEVC 通过本地中继改写成 hvc1 后再交给 AVPlayer；
+        // 2) AVFoundation 读轨探测，判定已知不可播组合，写入诊断日志。
         Task { @MainActor in
-            let probe = await MediaInspector.inspect(url: url, headers: req.headers)
+            let raw = await MP4RawInspector.inspect(url: url, headers: req.headers)
+            guard token == playToken else { return }
+            Diag.log("box probe: \(raw.summary)")
+            if let problem = raw.problem {
+                loading = false
+                Diag.stage("probe-blocked")
+                Diag.log("box probe blocked playback: \(problem)")
+                errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
+                return
+            }
+            var playURL = url
+            var assetHeaders = req.headers
+            if raw.needsHEVCPatch {
+                if let relayed = StreamRelay.shared.register(
+                    url: url,
+                    headers: req.headers,
+                    patches: raw.patches,
+                    contentType: raw.contentType,
+                    totalSize: raw.totalSize
+                ) {
+                    playURL = relayed
+                    assetHeaders = [:]
+                    Diag.log("box patch: hev1 -> hvc1 via relay (\(raw.patches.count)) url=\(relayed.absoluteString)")
+                } else {
+                    Diag.log("box patch: relay unavailable, fallback to direct url")
+                }
+            }
+            let probeURL = playURL
+            let probeHeaders = assetHeaders
+            let probe = await withTimeoutSeconds(12) { await MediaInspector.inspect(url: probeURL, headers: probeHeaders) } ?? MediaProbe()
             guard token == playToken else { return }
             Diag.log("probe: \(probe.summary) problem=\(probe.problem ?? "none")")
             if let problem = probe.problem {
@@ -643,17 +696,17 @@ struct PlayerView: View {
                 errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
                 return
             }
-            startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K)
+            startItem(req, url: playURL, resumeFrom: resumeFrom, is4K: raw.is4K || probe.is4K, headers: assetHeaders)
         }
     }
 
     @MainActor
-    private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?, is4K: Bool) {
+    private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?, is4K: Bool, headers: [String: String]) {
         statusObservation?.invalidate()
         statusObservation = nil
 
         var options: [String: Any] = [:]
-        let sanitizedHeaders = req.headers.reduce(into: [String: String]()) { result, pair in
+        let sanitizedHeaders = headers.reduce(into: [String: String]()) { result, pair in
             let key = pair.key.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = pair.value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !key.isEmpty, !value.isEmpty { result[key] = value }
@@ -1036,7 +1089,7 @@ struct PlayerView: View {
     private func scheduleHideControls() {
         hideTask?.cancel()
         // UI 自检模式：保持控制条可见，方便截图检查
-        guard SelfTest.probePage != "player" else { return }
+        guard SelfTest.probePage != "player", SelfTest.probePage != "player-land" else { return }
         guard isPlaying, errorText == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_600_000_000)
@@ -1051,22 +1104,20 @@ struct PlayerView: View {
 
     @MainActor
     private func toggleOrientation() {
-        if landscape {
-            landscape = false
-            AppOrientation.shared.returnToPortrait()
-        } else {
-            landscape = true
-            AppOrientation.shared.enterLandscape()
+        // 伪横屏：不旋转 App 窗口，只旋转播放页内容；彻底避免退全屏/返回后底层页面被缩放或残留横屏。
+        withAnimation(.easeInOut(duration: 0.22)) {
+            landscape.toggle()
         }
         scheduleHideControls()
     }
 
-    /// 退出播放页时把全屏横屏收回来，避免返回后的页面停在横屏。
     @MainActor
-    private func restorePortraitIfNeeded() {
-        guard landscape else { return }
-        landscape = false
-        AppOrientation.shared.returnToPortrait()
+    private func measureSafeInsets() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow }) ?? scenes.first?.windows.first
+        let insets = window?.safeAreaInsets ?? .zero
+        if abs(notchTop - insets.top) > 0.5 { notchTop = insets.top }
+        if abs(notchBottom - insets.bottom) > 0.5 { notchBottom = insets.bottom }
     }
 
     // MARK: - 关闭与进度保存
@@ -1079,24 +1130,12 @@ struct PlayerView: View {
             duration: player.currentItem?.duration.seconds ?? 0
         )
         request.saveHistory = false
-        let wasLandscape = landscape
-        if wasLandscape {
-            landscape = false
-            // 先把横屏收回竖屏并等旋转动画走完，再 dismiss：
-            // 避免旋转与全屏页退场转场叠加导致底层页面缩放/尺寸错位
-            AppOrientation.shared.returnToPortrait()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
-                dismiss()
-            }
-        } else {
-            dismiss()
-        }
+        landscape = false
+        dismiss()
     }
 
     @MainActor
     private func cleanup() {
-        restorePortraitIfNeeded()
-        AppOrientation.shared.finishPlayerSession()
         saveProgress(
             of: request,
             position: player.currentTime().seconds,
@@ -1262,8 +1301,15 @@ private struct PlayerHUDView: View {
         .foregroundColor(.white)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.62)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 0.9
+                )
+        )
+        .shadow(color: Color.black.opacity(0.30), radius: 12, y: 4)
     }
 
     private func levelRow(icon: String, value: Double) -> some View {
@@ -1294,8 +1340,14 @@ private struct PlayerCircleIcon: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(active ? Palette.accent : .white)
             .frame(width: size, height: size)
-            .background(Circle().fill(Color.white.opacity(0.14)))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+            .background(.ultraThinMaterial, in: Circle())
+            .overlay(
+                Circle().strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(0.60), Color.white.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 0.9
+                )
+            )
+            .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
     }
 }
 

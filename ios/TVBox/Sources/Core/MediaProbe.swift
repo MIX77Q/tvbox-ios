@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CoreMedia
+import VideoToolbox
 
 /// 播放前的媒体探测结果（解码器层面）。
 struct MediaProbe: Sendable {
@@ -229,19 +230,34 @@ enum MediaInspector {
         return probeFromHLSVariants(variants)
     }
 
+    /// 设备是否有该编码的硬件解码器（AV1 只在 A17 Pro 及之后的芯片上支持）。
+    static func hardwareDecodeSupported(_ codec: String) -> Bool {
+        let map: [String: FourCharCode] = [
+            "av01": 0x61763031,
+            "vp09": 0x76703039,
+            "hvc1": 0x68766331,
+            "hev1": 0x68766331,
+            "avc1": 0x61766331
+        ]
+        guard let code = map[codec.lowercased()] else { return false }
+        return VTIsHardwareDecodeSupported(CMVideoCodecType(code))
+    }
+
     /// 判定已知的不可播组合。宁可在这里给出明确文案，也不要让 AVPlayer 去解一个它注定处理不了的流。
+    /// 注意：`hev1` 不再在此拦截 —— 播放链路会通过本地中继把它改写成 `hvc1`（见 StreamRelay / MP4RawInspector）。
     static func evaluate(_ probe: MediaProbe) -> String? {
         let codec = probe.videoCodec.lowercased()
-        let unsupported = ["av01", "vp09", "vp08", "mp4v", "mpg4", "mjpa", "mjpb", "ap4h", "apch", "vvc1", "vvi1"]
-        if unsupported.contains(codec) {
-            return "该视频编码为 \(codec.uppercased())，iOS 原生播放器不支持，无法播放。请换其他线路或清晰度。"
-        }
         let dolby = ["dvh1", "dvhe", "dva1", "dvav"]
         if dolby.contains(codec) {
-            return "该视频是 Dolby Vision（\(codec)），iOS 原生播放器解码极易失败或闪退，已拦截。请换 SDR / 普通 HEVC 线路或清晰度。"
+            return "该视频是 Dolby Vision（\(codec)），iOS 原生播放器无法稳定解码，已拦截。请换 SDR / 普通 HEVC 线路或清晰度。"
         }
-        if codec == "hev1" {
-            return "该 MP4 的 HEVC 流标记为 hev1（Apple 播放器只支持 hvc1），无法直接播放。请换其他线路或清晰度。"
+        if ["av01", "vp09", "vp08"].contains(codec) {
+            if codec == "av01", hardwareDecodeSupported("av01") { return nil }
+            return "该视频编码为 \(codec.uppercased())，当前设备没有对应的原生硬件解码器，无法播放。请换其他线路或清晰度。"
+        }
+        let unsupported = ["mp4v", "mpg4", "mjpa", "mjpb", "ap4h", "apch", "vvc1", "vvi1"]
+        if unsupported.contains(codec) {
+            return "该视频编码为 \(codec.uppercased())，iOS 原生播放器不支持，无法播放。请换其他线路或清晰度。"
         }
         if !probe.transfer.isEmpty, !AVPlayer.eligibleForHDRPlayback {
             return "该视频是 HDR（\(probe.transfer)）内容，当前设备不支持 HDR 播放。请换其他线路或 SDR 清晰度。"

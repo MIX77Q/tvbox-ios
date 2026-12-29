@@ -359,7 +359,8 @@ enum SelfTest {
 
         // 11. 解码器探测判定
         verify("MediaInspector.fourCC", MediaInspector.fourCC(0x68766331) == "hvc1" && MediaInspector.fourCC(0x61763031) == "av01")
-        verify("MediaProbe.evaluate.hev1", MediaInspector.evaluate(MediaProbe(videoCodec: "hev1", width: 3840, height: 2160, bitDepth: 10)) != nil)
+        // hev1 不再直接拦截：播放链路会把采样描述改写成 hvc1 后再交给 AVPlayer
+        verify("MediaProbe.evaluate.hev1-patchable", MediaInspector.evaluate(MediaProbe(videoCodec: "hev1", width: 3840, height: 2160, bitDepth: 10)) == nil)
         verify("MediaProbe.evaluate.av01", MediaInspector.evaluate(MediaProbe(videoCodec: "av01", width: 1920, height: 1080)) != nil)
         verify("MediaProbe.evaluate.h264", MediaInspector.evaluate(MediaProbe(videoCodec: "avc1", width: 1920, height: 1080, bitDepth: 8)) == nil)
         verify("MediaProbe.evaluate.hvc1-sdr", MediaInspector.evaluate(MediaProbe(videoCodec: "hvc1", width: 3840, height: 2160, bitDepth: 10)) == nil)
@@ -385,6 +386,122 @@ enum SelfTest {
         let dvProbe = MediaInspector.probeFromHLSVariants(MediaInspector.parseHLSMaster(dvMaster))
         verify("HLS.probe.dolby-blocked", dvProbe.problem != nil, dvProbe.problem ?? "nil")
         verify("HLS.media-playlist-empty", MediaInspector.parseHLSMaster("#EXTM3U\n#EXTINF:6,\nseg1.ts\n#EXT-X-ENDLIST\n").isEmpty)
+
+        // 11.1 MP4 box 原始解析（hev1 -> hvc1 改写、HDR、moov 在文件尾）
+        do {
+            func box(_ type: String, _ payload: Data) -> Data {
+                var out = Data()
+                var size = UInt32(8 + payload.count).bigEndian
+                withUnsafeBytes(of: &size) { out.append(contentsOf: $0) }
+                out.append(Data(type.utf8))
+                out.append(payload)
+                return out
+            }
+            func makeMoov(codec: String, transfer: UInt16, arrays: UInt8) -> Data {
+                var hvcc = Data(count: 23)
+                hvcc[0] = 1
+                hvcc[1] = 0x02          // Main10
+                hvcc[12] = 153          // level 5.1
+                hvcc[16] = 1            // 4:2:0
+                hvcc[17] = 2            // 10bit
+                hvcc[22] = arrays
+                var colr = Data("nclx".utf8)
+                colr.append(contentsOf: [0, 9])            // primaries BT.2020
+                colr.append(contentsOf: [UInt8(transfer >> 8), UInt8(transfer & 0xFF)])
+                colr.append(contentsOf: [0, 9, 0])
+                var entry = Data()
+                entry.append(contentsOf: [0, 0, 0, 0])
+                entry.append(Data(codec.utf8))
+                var body = Data(count: 78)
+                body[24] = 0x0F; body[25] = 0x00          // 3840
+                body[26] = 0x08; body[27] = 0x70          // 2160
+                entry.append(body)
+                entry.append(box("hvcC", hvcc))
+                entry.append(box("colr", colr))
+                let entrySize = UInt32(entry.count).bigEndian
+                var sized = Data()
+                withUnsafeBytes(of: entrySize) { sized.append(contentsOf: $0) }
+                sized.append(entry.dropFirst(4))
+                var stsdPayload = Data(count: 4)
+                stsdPayload.append(contentsOf: [0, 0, 0, 1])
+                stsdPayload.append(sized)
+                let stsd = box("stsd", stsdPayload)
+                let stbl = box("stbl", stsd)
+                let minf = box("minf", stbl)
+                var hdlrPayload = Data(count: 8)
+                hdlrPayload.append(Data("vide".utf8))
+                hdlrPayload.append(Data(count: 12))
+                let hdlr = box("hdlr", hdlrPayload)
+                let mdia = box("mdia", hdlr + minf)
+                let trak = box("trak", mdia)
+                return box("moov", trak)
+            }
+            let hev1Moov = makeMoov(codec: "hev1", transfer: 16, arrays: 1)
+            let parsed = MP4BoxParser.parseMoov(hev1Moov)
+            verify("MP4Box.parse-codec", parsed.videoCodec == "hev1" && parsed.width == 3840 && parsed.height == 2160, "\(parsed.videoCodec) \(parsed.width)x\(parsed.height)")
+            verify("MP4Box.parse-hvcc", parsed.bitDepth == 10 && parsed.hevcArrays == 1 && parsed.profile.contains("Main10") && parsed.profile.contains("4:2:0"), parsed.profile)
+            verify("MP4Box.parse-colr", parsed.transfer == "PQ", parsed.transfer)
+            if let entryOffset = parsed.videoEntryOffset {
+                verify("MP4Box.entry-offset", MP4BoxParser.fourCC(hev1Moov, entryOffset) == "hev1")
+            } else {
+                verify("MP4Box.entry-offset", false, "nil offset")
+            }
+            var raw = RawStreamProbe()
+            raw.container = "mp4"
+            raw.totalSize = Int64(hev1Moov.count + 1000)
+            MP4RawInspector.finalize(&raw, moov: hev1Moov, moovOffset: 1000)
+            raw.problem = MP4RawInspector.evaluateRaw(raw, hdrEligible: true, av1Supported: false)
+            verify("RawProbe.hev1-patch", raw.needsHEVCPatch && raw.patches.count == 1 && raw.patches.first?.to == "hvc1" && raw.patches.first?.offset == 1000 + Int64(parsed.videoEntryOffset ?? -1), "\(raw.patches)")
+            verify("RawProbe.hev1-allowed", raw.problem == nil, raw.problem ?? "nil")
+            if let patch = raw.patches.first {
+                let head = Data(count: 512)
+                let patched = StreamRelay.applyPatches(head, chunkStart: patch.offset - 2, patches: [patch])
+                let at = Data(patched[patched.startIndex + 2..<patched.startIndex + 6])
+                verify("StreamRelay.applyPatches", String(data: at, encoding: .ascii) == "hvc1", String(data: at, encoding: .ascii) ?? "?")
+                let outside = StreamRelay.applyPatches(Data(count: 16), chunkStart: patch.offset + 100, patches: [patch])
+                verify("StreamRelay.applyPatches-outside", outside == Data(count: 16))
+            }
+            let hvc1Moov = makeMoov(codec: "hvc1", transfer: 16, arrays: 1)
+            var hvc1Raw = RawStreamProbe()
+            hvc1Raw.container = "mp4"
+            MP4RawInspector.finalize(&hvc1Raw, moov: hvc1Moov, moovOffset: 0)
+            verify("RawProbe.hvc1-no-patch", hvc1Raw.videoCodec == "hvc1" && !hvc1Raw.needsHEVCPatch && hvc1Raw.patches.isEmpty && hvc1Raw.is4K)
+
+            // moov 在文件尾（非 faststart）
+            var file = Data()
+            file.append(box("ftyp", Data("isom".utf8) + Data(count: 4) + Data("isomhvc1".utf8)))
+            file.append(box("mdat", Data(count: 4096)))
+            let tailMoov = makeMoov(codec: "hev1", transfer: 16, arrays: 1)
+            let moovStart = Int64(file.count)
+            file.append(tailMoov)
+            if let found = MP4BoxParser.findMoovInTail(file, baseOffset: 0, total: Int64(file.count)) {
+                verify("MP4Box.moov-in-tail", found.offset == moovStart && found.size == Int64(tailMoov.count), "\(found.offset)/\(found.size)")
+            } else {
+                verify("MP4Box.moov-in-tail", false, "not found")
+            }
+
+            // 容器 / 编码拦截判定
+            var mkv = RawStreamProbe()
+            mkv.container = "mkv"
+            verify("RawProbe.mkv-blocked", MP4RawInspector.evaluateRaw(mkv, hdrEligible: true, av1Supported: true) != nil)
+            var noArrays = RawStreamProbe()
+            noArrays.container = "mp4"
+            noArrays.videoCodec = "hev1"
+            noArrays.hevcArrays = 0
+            verify("RawProbe.hev1-no-arrays-blocked", MP4RawInspector.evaluateRaw(noArrays, hdrEligible: true, av1Supported: true) != nil)
+            verify("RawProbe.hdr-needs-device", MP4RawInspector.evaluateRaw(hvc1Raw, hdrEligible: false, av1Supported: true) != nil && MP4RawInspector.evaluateRaw(hvc1Raw, hdrEligible: true, av1Supported: true) == nil)
+            var av1 = RawStreamProbe()
+            av1.container = "mp4"
+            av1.videoCodec = "av01"
+            verify("RawProbe.av1-device-dependent", MP4RawInspector.evaluateRaw(av1, hdrEligible: true, av1Supported: false) != nil && MP4RawInspector.evaluateRaw(av1, hdrEligible: true, av1Supported: true) == nil)
+
+            var mkvMagic = RawStreamProbe()
+            let isMKV = MP4RawInspector.identifyContainer(&mkvMagic, head: Data([0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02, 0x03, 0x04]))
+            verify("RawProbe.detect-mkv", isMKV && mkvMagic.container == "mkv")
+            var mp4Magic = RawStreamProbe()
+            let isMP4 = MP4RawInspector.identifyContainer(&mp4Magic, head: file.prefix(64))
+            verify("RawProbe.detect-mp4", isMP4 && mp4Magic.container == "mp4" && mp4Magic.brand == "isom", mp4Magic.brand)
+        }
 
         // 12. 诊断日志脱敏
         do {

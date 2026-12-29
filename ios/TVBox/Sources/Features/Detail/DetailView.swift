@@ -942,8 +942,14 @@ private struct DetailTopButton: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(Color.white.opacity(0.12)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.25), radius: 8, y: 3)
         }
         .buttonStyle(.plain)
     }
@@ -961,8 +967,14 @@ private struct DetailCircleButton: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(active ? activeColor : .white)
                 .frame(width: 54, height: 54)
-                .background(Circle().fill(Color.white.opacity(0.08)))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
         }
         .buttonStyle(.plain)
     }

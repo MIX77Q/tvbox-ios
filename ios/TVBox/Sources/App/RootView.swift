@@ -14,7 +14,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            Palette.bg.ignoresSafeArea()
+            AppBackdrop().ignoresSafeArea()
             switch tab {
             case .home:
                 HomeView(
@@ -86,6 +86,8 @@ struct RootView: View {
                 }
             case "player":
                 PlayerView(request: SelfTest.demoPlayRequest)
+            case "player-land":
+                PlayerView(request: SelfTest.demoPlayRequest, initialLandscape: true)
             case "settings":
                 SettingsView()
             case "records":
