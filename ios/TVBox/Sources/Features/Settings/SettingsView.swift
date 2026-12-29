@@ -206,16 +206,13 @@ struct SettingsView: View {
     private var appCard: some View {
         NavigationLink(value: SettingsRoute.about) {
             HStack(spacing: 14) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 56, height: 56)
-                    Image(systemName: "play.tv.fill")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white)
-                }
+                Image("AppLogo")
+                    .resizable()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.12), radius: 6, y: 2)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("TVBox")
+                    Text("VBoxTV")
                         .font(.system(size: 19, weight: .bold))
                         .foregroundColor(Palette.text)
                     Text("版本 \(appVersion)")
