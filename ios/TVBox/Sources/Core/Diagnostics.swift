@@ -96,7 +96,8 @@ enum Diag {
         guard let data = try? String(contentsOf: sessionURL, encoding: .utf8), !data.isEmpty else { return }
         guard !archivedCrash else { return }
         let last = data.trimmingCharacters(in: .whitespacesAndNewlines)
-        log("previous run ended without clean backgrounding (no crash signal; likely jetsam/watchdog): \(last)")
+        guard !last.hasPrefix("stage=idle") else { return }
+        log("previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): \(last)")
     }
 
     private static func append(_ text: String, to url: URL, limit: Int) {

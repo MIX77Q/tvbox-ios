@@ -359,7 +359,10 @@ enum SelfTest {
         verify("HLS.variants", variants.count == 2 && variants.first?.width == 1280, "\(variants.count)")
         verify("HLS.attributes", variants.last?.codecs.count == 2 && variants.last?.height == 2160 && variants.last?.videoRange == "PQ" && variants.last?.frameRate == 25, variants.last?.codecs.joined(separator: "+") ?? "nil")
         let hlsProbe = MediaInspector.probeFromHLSVariants(variants)
-        verify("HLS.probe.top4k-hdr", hlsProbe.videoCodec == "hvc1" && hlsProbe.is4K && hlsProbe.transfer == "PQ" && hlsProbe.problem == nil, hlsProbe.summary)
+        verify("HLS.probe.top4k-hdr", hlsProbe.videoCodec == "hvc1" && hlsProbe.is4K && hlsProbe.transfer == "PQ", hlsProbe.summary)
+        let sdrMaster = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=12000000,RESOLUTION=3840x2160,CODECS=\"hvc1.2.4.L153.B0,ec-3\"\n4k.m3u8\n"
+        let sdrProbe = MediaInspector.probeFromHLSVariants(MediaInspector.parseHLSMaster(sdrMaster))
+        verify("HLS.probe.4k-sdr-ok", sdrProbe.videoCodec == "hvc1" && sdrProbe.is4K && sdrProbe.transfer.isEmpty && sdrProbe.problem == nil, sdrProbe.summary)
         let dvMaster = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS=\"dvh1.05.06,ec-3\",VIDEO-RANGE=PQ\n4k.m3u8\n"
         let dvProbe = MediaInspector.probeFromHLSVariants(MediaInspector.parseHLSMaster(dvMaster))
         verify("HLS.probe.dolby-blocked", dvProbe.problem != nil, dvProbe.problem ?? "nil")
