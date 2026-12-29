@@ -535,7 +535,7 @@ enum JSMap {
     static func play(_ json: JSONValue) -> PlayResolution {
         let url = json["url"]?.stringValue ?? ""
         let parse = (json["parse"]?.intValue ?? 0) != 0
-        return PlayResolution(url: url, parse: parse || !PlayURL.isDirect(url))
+        return PlayResolution(url: url, parse: PlayURL.requiresParse(url, reportedParse: parse))
     }
 }
 

@@ -252,6 +252,11 @@ enum SelfTest {
         let dollarQuery = PlayURL.splitLineSuffix("https://a.com/live.m3u8?token=a$b")
         verify("PlayURL.line-suffix.keep-query-dollar", dollarQuery.url == "https://a.com/live.m3u8?token=a$b" && dollarQuery.line == nil, dollarQuery.url)
         verify("PlayURL.line-suffix.direct", PlayURL.isDirect("https://a.com/x.m3u8$LR•IPV4"))
+        // 本机回环代理流（夸克等网盘蜘蛛的 127.0.0.1 本地代理）：按可直接播放处理，不走解析 / 网页嗅探
+        verify("PlayURL.loopback", PlayURL.isLoopbackProxy("http://127.0.0.1:53211/s/9e3779b1") && PlayURL.isLoopbackProxy("http://localhost:8080/x") && !PlayURL.isLoopbackProxy("http://example.com/s/1"))
+        verify("PlayURL.loopback-direct", PlayURL.isNativePlayable("http://127.0.0.1:53211/s/9e3779b1") && !PlayURL.requiresParse("http://127.0.0.1:53211/s/9e3779b1", reportedParse: false))
+        verify("PlayURL.parse-respected", PlayURL.requiresParse("http://127.0.0.1:1/x", reportedParse: true) && PlayURL.requiresParse("https://a.com/play?id=1", reportedParse: false))
+        verify("PlayURL.non-http-not-native", !PlayURL.isNativePlayable("magnet:?xt=urn:btih:abc"))
 
         // 5. 相对地址补全
         let base = URL(string: "https://example.com/cfg/tv.json")!
@@ -324,6 +329,19 @@ enum SelfTest {
                 verify("config.parse", false, "TVBoxConfig(raw:) returned nil")
             }
             verify("config.invalid", TVBoxConfig(raw: "not json", sourceURL: base) == nil)
+            // 多仓配置（urls / repos 数组）
+            let multiRaw = """
+            {"urls":[{"name":"仓库A","url":"http://example.com/a.json"},{"url":"https://b.example.com/b.json"},"https://c.example.com/c.json"]}
+            """
+            if let multi = TVBoxConfig(raw: multiRaw, sourceURL: base) {
+                verify("config.multi-repo", multi.repos.count == 3 && multi.isMultiRepo && multi.repos.first?.name == "仓库A" && multi.repos.first?.url == "http://example.com/a.json" && multi.repos.last?.name == "c.example.com", "\(multi.repos.count)")
+            } else {
+                verify("config.multi-repo", false, "multi repo parse nil")
+            }
+            let reposRaw = "{\"repos\":[{\"name\":\"仓B\",\"url\":\"https://d.example.com/d.json\"}]}"
+            let reposConfig = TVBoxConfig(raw: reposRaw, sourceURL: base)
+            verify("config.repos-key", reposConfig?.repos.count == 1 && reposConfig?.isMultiRepo == true && reposConfig?.repos.first?.name == "仓B")
+            verify("config.not-multi-repo", TVBoxConfig(raw: "{\"sites\":[{\"key\":\"s1\",\"name\":\"站\",\"type\":1,\"api\":\"http://e.com/api\"}]}", sourceURL: base)?.isMultiRepo == false)
         }
 
         // 10. XBPQ DSL
@@ -380,6 +398,31 @@ enum SelfTest {
         verify("PlayerGestureMath.seekTarget", abs(PlayerGestureMath.seekTarget(start: 50, translationX: 100, width: 400, duration: 600, span: 60) - 65) < 0.001)
         verify("PlayerGestureMath.seekTarget.clamp", PlayerGestureMath.seekTarget(start: 5, translationX: -100, width: 400, duration: 600, span: 60) == 0 && PlayerGestureMath.seekTarget(start: 590, translationX: 200, width: 400, duration: 600, span: 60) == 600)
         verify("PlayerGestureMath.vertical", abs(PlayerGestureMath.verticalValue(start: 0.5, translationY: -100, height: 400) - 0.8) < 0.001 && PlayerGestureMath.verticalValue(start: 0.5, translationY: 1000, height: 400) == 0)
+
+        // 14. 搜索工具（历史 / 去重 / 关键词清洗）
+        verify("SearchKit.normalize", SearchKit.normalizeKeyword("  庆余年 \n") == "庆余年" && SearchKit.normalizeKeyword("   ") == "")
+        let deduped = SearchKit.dedupe([
+            Vod(id: "1", name: "A", pic: "", remarks: "", typeName: "", year: ""),
+            Vod(id: "2", name: "B", pic: "", remarks: "", typeName: "", year: ""),
+            Vod(id: "1", name: "A", pic: "", remarks: "", typeName: "", year: "")
+        ])
+        verify("SearchKit.dedupe", deduped.count == 2 && deduped.map(\.id) == ["1", "2"])
+        var searchHistory = SearchKit.historyAfterAppending("庆余年", to: [])
+        searchHistory = SearchKit.historyAfterAppending("狂飙", to: searchHistory)
+        searchHistory = SearchKit.historyAfterAppending(" 庆余年 ", to: searchHistory)
+        verify("SearchKit.history", searchHistory == ["庆余年", "狂飙"] && SearchKit.historyAfterAppending("  ", to: searchHistory) == searchHistory)
+        let manyHistory = (1...20).reduce([String]()) { SearchKit.historyAfterAppending("词\($1)", to: $0) }
+        verify("SearchKit.history-limit", manyHistory.count == SearchKit.historyLimit && manyHistory.first == "词20")
+
+        // 15. 源检查汇总
+        let sampleResults: [SourceCheckResult] = [
+            SourceCheckResult(id: "a", name: "源A", url: "http://a", status: .ok, latencyMs: 120, message: "站点 10（可用 8）", isChild: false),
+            SourceCheckResult(id: "b", name: "子仓", url: "http://b", status: .warn, latencyMs: 300, message: "无点播站点", isChild: true),
+            SourceCheckResult(id: "c", name: "源C", url: "http://c", status: .fail, latencyMs: 12000, message: "请求超时", isChild: false)
+        ]
+        let summary = SourceChecker.summaryText(results: sampleResults)
+        verify("SourceChecker.summary", summary.contains("正常 1") && summary.contains("异常 1") && summary.contains("失败 1") && summary.contains("└ 子仓") && summary.contains("120ms"), summary)
+        verify("SourceChecker.empty-summary", SourceChecker.summaryText(results: []).contains("尚未检查"))
 
         return failed
     }

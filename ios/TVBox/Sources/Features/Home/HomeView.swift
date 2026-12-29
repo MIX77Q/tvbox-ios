@@ -74,7 +74,7 @@ struct HomeView: View {
                 topBar
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .home, onSelect: onSelectTab, onLive: onLive, onSearch: { onSearch("") })
+                FloatingNavBar(current: .home, onSelect: onSelectTab, onLive: onLive)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -113,6 +113,8 @@ struct HomeView: View {
                 actionTitle: "去设置",
                 action: onOpenSettings
             )
+        } else if let entry = store.activeEntry, let config = store.config(entry.id), config.isMultiRepo {
+            multiRepoPicker(entry: entry, config: config)
         } else {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
@@ -386,6 +388,7 @@ struct HomeView: View {
 
     private func statusLine(_ entry: ConfigEntry) -> String {
         if let config = store.config(entry.id) {
+            if config.isMultiRepo { return "多仓 · \(config.repos.count) 个仓库" }
             let stats = config.stats
             return "站点 \(stats.total) · 可用 \(stats.playable) · 直播 \(config.lives.count)"
         }
@@ -393,6 +396,70 @@ struct HomeView: View {
             return "正在加载…"
         }
         return entry.url
+    }
+
+    /// 多仓配置：列出子仓库，点选后导入为独立配置源并切换过去。
+    private func multiRepoPicker(entry: ConfigEntry, config: TVBoxConfig) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("多仓源")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(Palette.text)
+                    Text("「\(entry.name)」包含 \(config.repos.count) 个仓库，选择一个导入并切换为当前配置源。")
+                        .font(.system(size: 12))
+                        .foregroundColor(Palette.secondary)
+                }
+                VStack(spacing: 0) {
+                    ForEach(Array(config.repos.enumerated()), id: \.element.id) { item in
+                        let resolved = resolveURLString(item.element.url, base: config.sourceURL)
+                        Button {
+                            Task {
+                                if let error = await store.importRepo(item.element, from: entry) {
+                                    alert = AlertMessage(text: error)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "shippingbox.fill").foregroundColor(Palette.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.element.name)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundColor(Palette.text)
+                                        .lineLimit(1)
+                                    Text(resolved)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Palette.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 0)
+                                if store.importingRepos.contains(resolved) {
+                                    ProgressView().scaleEffect(0.7)
+                                } else if store.entries.contains(where: { $0.url == resolved }) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                                } else {
+                                    Image(systemName: "arrow.down.circle").foregroundColor(Palette.accent)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.importingRepos.contains(resolved))
+                        if item.offset < config.repos.count - 1 {
+                            Divider().padding(.leading, 44)
+                        }
+                    }
+                }
+                .cardStyle(radius: 18)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 84)
+            .padding(.bottom, 30)
+        }
+        .ignoresSafeArea(edges: .top)
     }
 
     private func sitePickRow(_ site: Site) -> some View {

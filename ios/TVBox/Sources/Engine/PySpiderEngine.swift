@@ -112,6 +112,6 @@ actor PySpiderEngine: SpiderEngine {
                 if let text = value.stringValue, !text.isEmpty { headers[key] = text }
             }
         }
-        return PlayResolution(url: url, parse: parse || !PlayURL.isDirect(url), headers: headers)
+        return PlayResolution(url: url, parse: PlayURL.requiresParse(url, reportedParse: parse), headers: headers)
     }
 }

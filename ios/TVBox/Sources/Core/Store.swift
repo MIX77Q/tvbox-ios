@@ -78,6 +78,8 @@ final class AppStore: ObservableObject {
     @Published var history: [HistoryItem] = []
     @Published var follows: [FollowItem] = []
     @Published var refreshingIDs: Set<UUID> = []
+    /// 正在导入的多仓子仓库地址（用于 UI 显示加载状态）。
+    @Published var importingRepos: Set<String> = []
     @Published var lastError: String?
 
     private var configs: [UUID: TVBoxConfig] = [:]
@@ -162,7 +164,7 @@ final class AppStore: ObservableObject {
     }
 
     @discardableResult
-    func addConfig(urlString: String) async -> String? {
+    func addConfig(urlString: String, name: String? = nil) async -> String? {
         let url = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard url.lowercased().hasPrefix("http"), let parsedURL = HTTP.makeURL(url) else {
             return "请输入以 http(s) 开头的配置地址"
@@ -175,7 +177,8 @@ final class AppStore: ObservableObject {
             guard let config = TVBoxConfig(raw: raw, sourceURL: parsedURL) else {
                 return "配置解析失败：不是有效的 TVBox JSON"
             }
-            var entry = ConfigEntry(url: url, name: parsedURL.host ?? "自定义配置")
+            let preferredName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var entry = ConfigEntry(url: url, name: preferredName.isEmpty ? (parsedURL.host ?? "自定义配置") : preferredName)
             entry.raw = raw
             entry.updatedAt = Date()
             entries.append(entry)
@@ -186,6 +189,31 @@ final class AppStore: ObservableObject {
         } catch {
             return "拉取失败：\(error.localizedDescription)"
         }
+    }
+
+    /// 从多仓配置导入一个子仓库为独立配置源（已存在则直接切换为当前源）。
+    /// 返回 nil 表示成功，否则返回错误文案。
+    @MainActor
+    @discardableResult
+    func importRepo(_ repo: RepoLink, from parent: ConfigEntry) async -> String? {
+        let base = HTTP.makeURL(parent.url)
+        let resolved = resolveURLString(repo.url, base: base).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard resolved.lowercased().hasPrefix("http") else {
+            return "仓库地址无效：\(repo.url)"
+        }
+        if let existing = entries.first(where: { $0.url == resolved }) {
+            setActive(existing.id)
+            return nil
+        }
+        guard !importingRepos.contains(resolved) else { return nil }
+        importingRepos.insert(resolved)
+        defer { importingRepos.remove(resolved) }
+        let failure = await addConfig(urlString: resolved, name: repo.name)
+        if let failure = failure { return failure }
+        if let added = entries.first(where: { $0.url == resolved }) {
+            setActive(added.id)
+        }
+        return nil
     }
 
     func refresh(_ id: UUID) async {

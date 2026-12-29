@@ -49,7 +49,6 @@ enum PlayerHUD: Equatable {
 struct PlayerView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("player.limitHLS4K") private var limitHLS4K = true
 
     private let queue: PlayerQueue?
 
@@ -610,7 +609,7 @@ struct PlayerView: View {
         Diag.stage("probe")
         Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed)")
 
-        // HLS：抓主清单判断最高变体的编码 / 分辨率 / HDR；4K/HDR 可按设置限制到 1080p 变体，避免原生 4K 解码闪退
+        // HLS：抓主清单判断最高变体的编码 / 分辨率 / HDR（只拦原生解不了的编码，4K/HDR 原样放行不降清晰度）
         if MediaInspector.isHLS(url) {
             Task { @MainActor in
                 let hlsProbe = await MediaInspector.inspectHLS(url: url, headers: req.headers)
@@ -624,10 +623,9 @@ struct PlayerView: View {
                         errorText = problem + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
                         return
                     }
-                    let cap: CGSize? = (limitHLS4K && (probe.is4K || !probe.transfer.isEmpty)) ? CGSize(width: 1920, height: 1080) : nil
-                    startItem(req, url: url, resumeFrom: resumeFrom, resolutionCap: cap, is4K: probe.is4K)
+                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K)
                 } else {
-                    startItem(req, url: url, resumeFrom: resumeFrom, resolutionCap: nil, is4K: false)
+                    startItem(req, url: url, resumeFrom: resumeFrom, is4K: false)
                 }
             }
             return
@@ -645,12 +643,12 @@ struct PlayerView: View {
                 errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
                 return
             }
-            startItem(req, url: url, resumeFrom: resumeFrom, resolutionCap: nil, is4K: probe.is4K)
+            startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K)
         }
     }
 
     @MainActor
-    private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?, resolutionCap: CGSize?, is4K: Bool) {
+    private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?, is4K: Bool) {
         statusObservation?.invalidate()
         statusObservation = nil
 
@@ -666,12 +664,8 @@ struct PlayerView: View {
         }
         let asset = options.isEmpty ? AVURLAsset(url: url) : AVURLAsset(url: url, options: options)
         let item = AVPlayerItem(asset: asset)
-        // 4K / 大文件：进一步限制预缓冲时长，降低高码率视频的内存占用
+        // 4K / 大文件：缩短预缓冲时长，降低高码率视频的内存占用（不做分辨率限制，4K 原样播放）
         item.preferredForwardBufferDuration = is4K ? 4 : 8
-        if let cap = resolutionCap {
-            item.preferredMaximumResolution = cap
-            Diag.log("hls guard: capped to \(Int(cap.width))x\(Int(cap.height)) (\(limitHLS4K ? "4K 保护已开启" : "—"))")
-        }
         statusObservation = item.observe(\.status, options: [.new]) { observed, _ in
             let status = observed.status
             let errorDescription = observed.error?.localizedDescription
@@ -870,7 +864,7 @@ struct PlayerView: View {
             errorText = "该集暂时无法解析出播放地址，请返回详情页切换线路或站点"
             return
         }
-        guard PlayURL.isDirect(resolution.url) else {
+        guard PlayURL.isNativePlayable(resolution.url) else {
             loading = false
             errorText = "该集需要通过解析线路播放，请返回详情页选择解析方式后再播"
             return

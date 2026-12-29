@@ -236,7 +236,7 @@ jobs:
           run_page rotate 14 -tvbox-ui-probe=rotate
 
           echo "===== home console: SELFTEST + CHECK ====="
-          grep -a 'SELFTEST\|CHECK ' "sim-report/console-home.log" | sed -E 's/^[0-9T:.Z-]+ //' | head -110 || true
+          grep -a 'SELFTEST\|CHECK ' "sim-report/console-home.log" | sed -E 's/^[0-9T:.Z-]+ //' | head -150 || true
 
           echo "===== rotate probe ====="
           grep -a 'ROTATE-PROBE' "sim-report/console-rotate.log" || true

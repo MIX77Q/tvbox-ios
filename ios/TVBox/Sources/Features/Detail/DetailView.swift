@@ -704,7 +704,9 @@ struct DetailView: View {
                     alert = AlertMessage(text: "该线路暂时无法解析出播放地址，请切换其他线路或站点")
                     return
                 }
-                if result.parse || !PlayURL.isDirect(result.url) {
+                // 本机回环代理（Python 网盘蜘蛛返回的 127.0.0.1 流）按直链直接播放，不进解析 / 网页嗅探
+                let needsParse = result.parse || (!PlayURL.isDirect(result.url) && !PlayURL.isLoopbackProxy(result.url))
+                if needsParse {
                     if let parses = config?.parses, !parses.isEmpty {
                         sheet = .parse(ParseTarget(url: result.url, flag: flag, episodeName: episode.name, sourceIndex: source, episodeIndex: index))
                     } else {
@@ -755,6 +757,12 @@ struct DetailView: View {
 
     @MainActor
     private func openWeb(url: String) {
+        // 本机回环代理流（Python 网盘蜘蛛的 127.0.0.1 代理）直接交给原生播放器，
+        // 绝不进 WKWebView：4K 流在网页里解码会吃光内存被系统杀掉（表现为无崩溃日志的闪退）
+        if PlayURL.isLoopbackProxy(url), let pending = pending {
+            startPlayer(url: url, ep: pending.ep, src: pending.src, idx: pending.idx, resumeFrom: pendingResume)
+            return
+        }
         let title = shownVod.name
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 350_000_000)

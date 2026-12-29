@@ -74,6 +74,29 @@ struct Live: Identifiable, Hashable, Sendable {
     }
 }
 
+/// 多仓配置里的一个子仓库链接（`{"urls":[{"name":"仓库A","url":"https://.../a.json"}]}`）。
+struct RepoLink: Identifiable, Hashable, Sendable {
+    let name: String
+    let url: String
+
+    var id: String { name + "|" + url }
+
+    init?(json: JSONValue) {
+        if let text = json.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            self.url = text
+            self.name = URL(string: text)?.host ?? text
+            return
+        }
+        guard let obj = json.objectValue else { return nil }
+        let rawURL = (obj["url"]?.stringValue ?? obj["api"]?.stringValue ?? obj["link"]?.stringValue ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawURL.isEmpty else { return nil }
+        let rawName = (obj["name"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.url = rawURL
+        self.name = rawName.isEmpty ? (URL(string: rawURL)?.host ?? rawURL) : rawName
+    }
+}
+
 struct TVBoxConfig: Sendable {
     let sourceURL: URL
     let spider: String?
@@ -81,6 +104,8 @@ struct TVBoxConfig: Sendable {
     let lives: [Live]
     let parses: [Parse]
     let flags: [String]
+    /// 多仓配置（`urls` / `repos` 数组）里的子仓库列表。
+    let repos: [RepoLink]
 
     init?(raw: String, sourceURL: URL) {
         let cleaned = JSONSanitizer.clean(raw)
@@ -95,7 +120,12 @@ struct TVBoxConfig: Sendable {
         self.lives = (root["lives"]?.arrayValue ?? []).compactMap { Live(json: $0) }
         self.parses = (root["parses"]?.arrayValue ?? []).compactMap { Parse(json: $0) }
         self.flags = root["flags"]?.stringArray ?? []
+        let repoArray = root["urls"]?.arrayValue ?? root["repos"]?.arrayValue ?? []
+        self.repos = repoArray.compactMap { RepoLink(json: $0) }
     }
+
+    /// 多仓配置：只有子仓库列表、没有自己的站点。
+    var isMultiRepo: Bool { !repos.isEmpty && sites.isEmpty }
 
     var stats: (total: Int, playable: Int, cms: Int, js: Int, py: Int, xbpq: Int, unsupported: Int) {
         var cms = 0
@@ -269,5 +299,26 @@ enum PlayURL {
         }
         if value.contains(".m3u8") || value.contains(".mp4") { return true }
         return false
+    }
+
+    /// 本机回环地址（127.0.0.1 / localhost / ::1）。Python 网盘蜘蛛（夸克、玩偶等）会在进程内起本地 HTTP 代理，
+    /// 返回 `http://127.0.0.1:<port>/s/<sid>` 这样的流地址：没有媒体后缀，但本身就是可直接播放的流。
+    static func isLoopbackProxy(_ raw: String) -> Bool {
+        guard let url = URL(string: cleanPlaybackURL(raw)), let host = url.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
+    /// 是否可直接交给原生播放器：媒体直链或本机回环代理流。
+    static func isNativePlayable(_ raw: String) -> Bool {
+        isDirect(raw) || isLoopbackProxy(raw)
+    }
+
+    /// 是否需要走解析线路 / 网页嗅探。
+    /// 蜘蛛明确返回 parse=1 时尊重；本机回环代理默认按直链播放
+    /// （此前被误判为需要解析 → 进网页嗅探 4K 流导致闪退）。
+    static func requiresParse(_ raw: String, reportedParse: Bool) -> Bool {
+        if reportedParse { return true }
+        if isLoopbackProxy(raw) { return false }
+        return !isDirect(raw)
     }
 }

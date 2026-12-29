@@ -374,35 +374,21 @@ struct FloatingNavBar: View {
     var liveActive: Bool = false
     let onSelect: (AppTab) -> Void
     let onLive: () -> Void
-    let onSearch: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                ForEach(AppTab.allCases) { tab in
-                    tabButton(tab)
-                    if tab == .records {
-                        liveButton
-                    }
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases) { tab in
+                tabButton(tab)
+                if tab == .records {
+                    liveButton
                 }
             }
-            .padding(.horizontal, 6)
-            .frame(height: 64)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-            .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
-
-            Button(action: onSearch) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundColor(Palette.text)
-                    .frame(width: 58, height: 58)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-                    .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
-            }
-            .buttonStyle(.plain)
         }
+        .padding(.horizontal, 6)
+        .frame(height: 64)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
+        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
     }
 
     private func tabButton(_ tab: AppTab) -> some View {

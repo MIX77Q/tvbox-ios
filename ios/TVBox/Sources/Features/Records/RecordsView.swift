@@ -42,7 +42,7 @@ struct RecordsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .records, onSelect: onSelectTab, onLive: onLive, onSearch: { onSearch("") })
+                FloatingNavBar(current: .records, onSelect: onSelectTab, onLive: onLive)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }

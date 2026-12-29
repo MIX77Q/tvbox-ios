@@ -7,6 +7,7 @@ enum SettingsRoute: Hashable {
     case preference
     case data
     case diagnostics
+    case sourceCheck
     case about
 }
 
@@ -104,6 +105,7 @@ struct SettingsView: View {
             SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", target: .route(.data)),
             SettingEntry(id: "cache", icon: "trash.fill", tint: .gray, title: "清除缓存", subtitle: "清理图片与网络请求缓存", target: .action("cache")),
             SettingEntry(id: "diagnostics", icon: "stethoscope", tint: .red, title: "诊断日志", subtitle: "解码器探测、播放与崩溃日志", target: .route(.diagnostics)),
+            SettingEntry(id: "sourceCheck", icon: "waveform.path.ecg", tint: .teal, title: "源检查", subtitle: "配置源 / 多仓子源连通性与解析诊断", target: .route(.sourceCheck)),
             SettingEntry(id: "about", icon: "info.circle.fill", tint: .indigo, title: "关于", subtitle: "版本与说明", target: .route(.about)),
         ]
     }
@@ -155,7 +157,7 @@ struct SettingsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .settings, onSelect: onSelectTab, onLive: onOpenLive, onSearch: { onSearch("") })
+                FloatingNavBar(current: .settings, onSelect: onSelectTab, onLive: onOpenLive)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -168,6 +170,7 @@ struct SettingsView: View {
                 case .preference: PreferenceSettingsView()
                 case .data: DataSettingsView()
                 case .diagnostics: DiagnosticsSettingsView()
+                case .sourceCheck: SourceCheckSettingsView()
                 case .about: AboutSettingsView()
                 }
             }
@@ -366,7 +369,11 @@ private struct SourcesSettingsView: View {
             InfoCard(text: "支持 TVBox 标准 JSON（sites / lives / parses / spider）。点按圆形按钮切换当前配置；右侧箭头刷新，垃圾桶删除；相对路径（./js/…、./lib/…）会按配置地址自动补全。")
 
             if let entry = store.activeEntry, let config = store.config(entry.id) {
-                coverageCard(entry: entry, config: config)
+                if config.isMultiRepo {
+                    multiRepoCard(entry: entry, config: config)
+                } else {
+                    coverageCard(entry: entry, config: config)
+                }
             }
         }
         .sheet(isPresented: $showAdd) { addSheet }
@@ -448,10 +455,14 @@ private struct SourcesSettingsView: View {
     private func statusLine(_ entry: ConfigEntry) -> String {
         var parts: [String] = []
         if let config = store.config(entry.id) {
-            let stats = config.stats
-            parts.append("站点 \(stats.total)（可用 \(stats.playable)）")
-            parts.append("直播 \(config.lives.count)")
-            parts.append("解析 \(config.parses.count)")
+            if config.isMultiRepo {
+                parts.append("多仓 · \(config.repos.count) 个仓库")
+            } else {
+                let stats = config.stats
+                parts.append("站点 \(stats.total)（可用 \(stats.playable)）")
+                parts.append("直播 \(config.lives.count)")
+                parts.append("解析 \(config.parses.count)")
+            }
         } else if store.refreshingIDs.contains(entry.id) {
             parts.append("刷新中…")
         } else {
@@ -461,6 +472,59 @@ private struct SourcesSettingsView: View {
             parts.append("更新于 \(SourcesSettingsView.dateFormatter.string(from: updated))")
         }
         return parts.joined(separator: " · ")
+    }
+
+    private func multiRepoCard(entry: ConfigEntry, config: TVBoxConfig) -> some View {
+        let base = HTTP.makeURL(entry.url) ?? config.sourceURL
+        return VStack(alignment: .leading, spacing: 12) {
+            GroupLabel(text: "多仓子仓库（\(config.repos.count)）")
+            VStack(spacing: 0) {
+                ForEach(Array(config.repos.enumerated()), id: \.element.id) { item in
+                    let resolved = resolveURLString(item.element.url, base: base)
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.element.name)
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(Palette.text)
+                                .lineLimit(1)
+                            Text(resolved)
+                                .font(.system(size: 10))
+                                .foregroundColor(Palette.tertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        if store.importingRepos.contains(resolved) {
+                            ProgressView().scaleEffect(0.7)
+                        } else if store.entries.contains(where: { $0.url == resolved }) {
+                            Text("已添加")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.green)
+                        } else {
+                            Button("导入并切换") {
+                                Task {
+                                    if let error = await store.importRepo(item.element, from: entry) {
+                                        alertState = AlertState(title: "导入仓库失败", message: error)
+                                    }
+                                }
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Palette.accent)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    if item.offset < config.repos.count - 1 {
+                        Divider().padding(.leading, 14)
+                    }
+                }
+            }
+            .cardStyle(radius: 18)
+            Text("多仓源本身不包含站点，点「导入并切换」会把对应子仓库加入配置源并设为当前源。也可以在首页多仓选择页直接挑选。")
+                .font(.system(size: 11))
+                .foregroundColor(Palette.tertiary)
+        }
     }
 
     private func coverageCard(entry: ConfigEntry, config: TVBoxConfig) -> some View {
@@ -647,7 +711,6 @@ private struct AppearanceSettingsView: View {
 private struct PlaybackSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("preferredParse") private var preferredParse = ""
-    @AppStorage("player.limitHLS4K") private var limitHLS4K = true
 
     var body: some View {
         SettingsPage("播放设置") {
@@ -667,26 +730,8 @@ private struct PlaybackSettingsView: View {
 
             InfoCard(text: "播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会先尝试直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路会在列表里标出「默认」。")
 
-            GroupLabel(text: "4K 播放保护")
-            VStack(spacing: 0) {
-                Toggle(isOn: $limitHLS4K) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("HLS 4K / HDR 自动选 1080p")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(Palette.text)
-                        Text("探测到 m3u8 最高变体为 4K 或 HDR 时，限制最高分辨率为 1080p，规避原生 4K 解码闪退；关闭后按原始最高清晰度播放。")
-                            .font(.system(size: 11))
-                            .foregroundColor(Palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .tint(Palette.accent)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-            }
-            .cardStyle(radius: 20)
-
-            InfoCard(text: "MP4 直链会先读轨探测编码：AV1 / VP9 / Dolby Vision / hev1 标记的 HEVC 等已知会解码失败或闪退的组合会被直接拦截并提示；4K/HDR 正常放行。若真机 4K 仍闪退，请到「设置 → 诊断日志」分享日志（含最后阶段与内存占用）。")
+            GroupLabel(text: "4K / HDR")
+            InfoCard(text: "4K / HDR 视频不做清晰度限制，按原始最高画质播放（HLS 主清单只用来识别并拦截原生播放器无法解码的编码：AV1 / VP9 / Dolby Vision / VVC / hev1）。MP4 直链会先读轨探测编码，4K HEVC（hvc1）与 HDR 正常放行。Python 网盘蜘蛛（夸克 / 玩偶等）返回的本机代理流会直接交给 AVPlayer 播放，不再进网页嗅探。若 4K 仍异常，请到「设置 → 诊断日志」分享日志。")
         }
     }
 
@@ -861,11 +906,182 @@ private struct DataSettingsView: View {
     }
 }
 
+// MARK: - 源检查
+
+private struct SourceCheckSettingsView: View {
+    @EnvironmentObject private var store: AppStore
+
+    @State private var results: [SourceCheckResult] = []
+    @State private var checking = false
+    @State private var checkedAt: Date?
+
+    private var okCount: Int { results.filter { $0.status == .ok }.count }
+    private var warnCount: Int { results.filter { $0.status == .warn }.count }
+    private var failCount: Int { results.filter { $0.status == .fail }.count }
+
+    var body: some View {
+        SettingsPage("源检查") {
+            summaryCard
+            GroupLabel(text: "检查明细（\(results.count)）")
+            if results.isEmpty {
+                InfoCard(text: checking ? "正在检查配置源连通性…" : "还没有检查结果，点上方「重新检查」开始。")
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(results.enumerated()), id: \.element.id) { entry in
+                        resultRow(entry.element)
+                        if entry.offset < results.count - 1 {
+                            Divider().padding(.leading, 40)
+                        }
+                    }
+                }
+                .cardStyle(radius: 20)
+            }
+            InfoCard(text: "检查内容：URL 可访问性与 HTTP 状态、响应耗时、返回内容是否为有效 TVBox JSON、可解析站点数量（采集 / JS / Python / XBPQ 可用数）、直播与解析线路数量；多仓源会同时检查每个子仓库。异常会给出具体原因，便于判断是源失效、网络不通还是配置格式问题。")
+        }
+        .task { await runCheck() }
+    }
+
+    private var summaryCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                StatBox(value: "\(okCount)", label: "正常", color: .green)
+                StatBox(value: "\(warnCount)", label: "异常", color: .orange)
+                StatBox(value: "\(failCount)", label: "失败", color: .red)
+            }
+            if let checkedAt = checkedAt {
+                Text("最近检查：\(Self.timeFormatter.string(from: checkedAt))")
+                    .font(.system(size: 11))
+                    .foregroundColor(Palette.secondary)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    Task { await runCheck() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if checking { ProgressView().scaleEffect(0.7).tint(.white) }
+                        Text(checking ? "检查中…" : "重新检查")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+                .disabled(checking)
+
+                if !results.isEmpty {
+                    ShareLink(item: SourceChecker.summaryText(results: results)) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Palette.accent)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Palette.card))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .cardStyle(radius: 20)
+    }
+
+    private func resultRow(_ result: SourceCheckResult) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: iconName(result.status))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(color(result.status))
+                .frame(width: 20, height: 20)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(result.isChild ? "└ \(result.name)" : result.name)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Palette.text)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Text("\(result.latencyMs)ms")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundColor(Palette.secondary)
+                }
+                Text(result.message)
+                    .font(.system(size: 12))
+                    .foregroundColor(result.status == .ok ? Palette.secondary : color(result.status))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(result.url)
+                    .font(.system(size: 10))
+                    .foregroundColor(Palette.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func iconName(_ status: SourceCheckResult.Status) -> String {
+        switch status {
+        case .ok: return "checkmark.circle.fill"
+        case .warn: return "exclamationmark.triangle.fill"
+        case .fail: return "xmark.octagon.fill"
+        }
+    }
+
+    private func color(_ status: SourceCheckResult.Status) -> Color {
+        switch status {
+        case .ok: return .green
+        case .warn: return .orange
+        case .fail: return .red
+        }
+    }
+
+    @MainActor
+    private func makeTargets() -> [SourceChecker.Target] {
+        var targets: [SourceChecker.Target] = []
+        var order = 0
+        for entry in store.entries {
+            targets.append(SourceChecker.Target(id: "cfg-\(entry.id.uuidString)", name: entry.name, url: entry.url, isChild: false, order: order))
+            order += 1
+            guard let config = store.config(entry.id), !config.repos.isEmpty, let base = HTTP.makeURL(entry.url) else { continue }
+            for (index, repo) in config.repos.enumerated() {
+                let resolved = resolveURLString(repo.url, base: base)
+                targets.append(SourceChecker.Target(
+                    id: "cfg-\(entry.id.uuidString)-repo-\(index)", name: repo.name, url: resolved, isChild: true, order: order
+                ))
+                order += 1
+            }
+        }
+        return targets
+    }
+
+    @MainActor
+    private func runCheck() async {
+        guard !checking else { return }
+        let targets = makeTargets()
+        guard !targets.isEmpty else {
+            results = []
+            checkedAt = Date()
+            return
+        }
+        checking = true
+        let checked = await SourceChecker.checkAll(targets)
+        results = checked
+        checkedAt = Date()
+        checking = false
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MM-dd HH:mm:ss"
+        return formatter
+    }()
+}
+
 // MARK: - 关于
 
 private struct AboutSettingsView: View {
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
     }
 
     private var buildNumber: String {
@@ -875,22 +1091,18 @@ private struct AboutSettingsView: View {
     var body: some View {
         SettingsPage("关于") {
             VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(LinearGradient(colors: [Palette.accent, Palette.accent.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 84, height: 84)
-                    Image(systemName: "play.tv.fill")
-                        .font(.system(size: 36, weight: .bold))
-                        .foregroundColor(.white)
-                }
-                Text("TVBox").font(.system(size: 22, weight: .bold)).foregroundColor(Palette.text)
+                Image("AppLogo")
+                    .resizable()
+                    .frame(width: 88, height: 88)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
+                Text("VBoxTV").font(.system(size: 22, weight: .bold)).foregroundColor(Palette.text)
                 Text("版本 \(appVersion)（\(buildNumber)）").font(.system(size: 13)).foregroundColor(Palette.secondary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
 
-            InfoCard(text: "一个 SwiftUI 原生播放器客户端：解析 TVBox JSON 配置，内置 CMS 采集接口引擎、drpy（JavaScriptCore）JS 蜘蛛引擎、内嵌 CPython 3.13 的 Python 蜘蛛引擎、原生 XBPQ 规则引擎、网页嗅探解析与直播源播放。")
-            InfoCard(text: "界面参考 AVBox（Material 3 / COUI 风格）的布局与交互重做：首页 Hero 推荐、记录（历史与收藏）、追剧、设置四大页签，以及底部悬浮导航与搜索。")
+            InfoCard(text: "VBoxTV 是一个 SwiftUI 原生播放器客户端：解析 TVBox JSON 配置与多仓源，内置 CMS 采集接口引擎、drpy（JavaScriptCore）JS 蜘蛛引擎、内嵌 CPython 3.13 的 Python 蜘蛛引擎、原生 XBPQ 规则引擎、网页嗅探解析与直播源播放，支持 4K / HDR 原画播放。")
             InfoCard(text: "本 App 不内置任何影视内容，所有片源均来自你自行添加的配置地址；解析、嗅探与脚本执行能力与通用浏览器 / 运行时类似，请仅用于你有权访问的内容，并遵守所在地法律法规。")
         }
     }
@@ -904,7 +1116,7 @@ private struct DiagnosticsSettingsView: View {
     var body: some View {
         SettingsPage("诊断日志") {
             GroupLabel(text: "说明")
-            InfoCard(text: "记录每次播放前的解码器探测结果（视频编码 / 分辨率 / 位深 / HDR / 音频编码）、AVPlayer 状态与错误日志，以及崩溃时的信号、阶段与调用栈。日志存放在 Documents/TVBoxLogs，也能在「文件」App → 我的 iPhone → TVBox → TVBoxLogs 里找到。播放某个视频闪退或报错时，把这里的日志分享出来即可定位。")
+            InfoCard(text: "记录每次播放前的解码器探测结果（视频编码 / 分辨率 / 位深 / HDR / 音频编码）、AVPlayer 状态与错误日志，以及崩溃时的信号、阶段与调用栈。日志存放在 Documents/TVBoxLogs，也能在「文件」App → 我的 iPhone → VBoxTV → TVBoxLogs 里找到。播放某个视频闪退或报错时，把这里的日志分享出来即可定位。")
 
             GroupLabel(text: "最近日志（含最近一次崩溃）")
             VStack(alignment: .leading, spacing: 12) {

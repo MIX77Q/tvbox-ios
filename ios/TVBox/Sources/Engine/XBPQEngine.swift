@@ -131,11 +131,11 @@ actor XBPQEngine: SpiderEngine {
             let url = XBPDsl.evalField(jumpRule, content: page, page: page).trimmed
             if !url.isEmpty {
                 let finalURL = rule.resolve(url)
-                return PlayResolution(url: finalURL, parse: !PlayURL.isDirect(finalURL), headers: rule.headers)
+                return PlayResolution(url: finalURL, parse: PlayURL.requiresParse(finalURL, reportedParse: false), headers: rule.headers)
             }
         }
         let finalURL = rule.resolve(id)
-        return PlayResolution(url: finalURL, parse: !PlayURL.isDirect(finalURL), headers: rule.headers)
+        return PlayResolution(url: finalURL, parse: PlayURL.requiresParse(finalURL, reportedParse: false), headers: rule.headers)
     }
 
     // MARK: - 列表解析

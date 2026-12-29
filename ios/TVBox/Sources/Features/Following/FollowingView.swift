@@ -69,7 +69,7 @@ struct FollowingView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .following, onSelect: onSelectTab, onLive: onLive, onSearch: { onSearch("") })
+                FloatingNavBar(current: .following, onSelect: onSelectTab, onLive: onLive)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
