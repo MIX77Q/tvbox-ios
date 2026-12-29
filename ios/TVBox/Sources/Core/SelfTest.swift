@@ -10,7 +10,7 @@ enum SelfTest {
         ProcessInfo.processInfo.arguments.contains("-tvbox-selftest")
     }
 
-    /// `-tvbox-ui-probe=<page>`（detail / player / settings / records / following / search / live）；旧参数 `-tvbox-ui-probe` 等价 detail。
+    /// `-tvbox-ui-probe=<page>`（detail / player / settings / records / following / search / live / rotate）；旧参数 `-tvbox-ui-probe` 等价 detail。
     static var probePage: String? {
         let args = ProcessInfo.processInfo.arguments
         if let raw = args.first(where: { $0.hasPrefix("-tvbox-ui-probe=") }) {
@@ -232,6 +232,8 @@ enum SelfTest {
             verify("PlayListParser.empty", empty.flags.isEmpty && empty.groups.isEmpty)
             let fallback = PlayListParser.parsePlayURLs(flags: "", urls: "http://c/1.mp4")
             verify("PlayListParser.default-flag", fallback.flags.first == "线路1")
+            let suffixedPlay = PlayListParser.parsePlayURLs(flags: "线路1", urls: "正片$http://a/video.m3u8$LR•IPV4『线路1』")
+            verify("PlayListParser.episode-line-suffix", suffixedPlay.groups.first?.first?.url == "http://a/video.m3u8", suffixedPlay.groups.first?.first?.url ?? "nil")
         }
 
         // 4. 直链判定
@@ -240,6 +242,16 @@ enum SelfTest {
         verify("PlayURL.page-not-direct", !PlayURL.isDirect("https://a.com/play?id=1"))
         verify("PlayURL.ftp-not-direct", !PlayURL.isDirect("ftp://a.com/x.mp4"))
         verify("PlayURL.m3u8-in-query", PlayURL.isDirect("https://a.com/play?url=https://b/x.m3u8"))
+
+        // 4.1 TVBox 线路标注 `url$线路名` 剥离
+        let suffix = PlayURL.splitLineSuffix("https://bp-resource-dfl.bestv.cn/148/3/video.m3u8$LR•IPV4•2『线路1』")
+        verify("PlayURL.line-suffix.url", suffix.url == "https://bp-resource-dfl.bestv.cn/148/3/video.m3u8", suffix.url)
+        verify("PlayURL.line-suffix.line", suffix.line == "LR•IPV4•2『线路1』", suffix.line ?? "nil")
+        let querySuffix = PlayURL.splitLineSuffix("http://101.66.198.154:9901/tsfile/live/0001_1.m3u8?key=txiptv&playlive=0&authid=0$LR•IPV4•7『线路1』")
+        verify("PlayURL.line-suffix.query", querySuffix.url == "http://101.66.198.154:9901/tsfile/live/0001_1.m3u8?key=txiptv&playlive=0&authid=0", querySuffix.url)
+        let dollarQuery = PlayURL.splitLineSuffix("https://a.com/live.m3u8?token=a$b")
+        verify("PlayURL.line-suffix.keep-query-dollar", dollarQuery.url == "https://a.com/live.m3u8?token=a$b" && dollarQuery.line == nil, dollarQuery.url)
+        verify("PlayURL.line-suffix.direct", PlayURL.isDirect("https://a.com/x.m3u8$LR•IPV4"))
 
         // 5. 相对地址补全
         let base = URL(string: "https://example.com/cfg/tv.json")!
@@ -272,6 +284,14 @@ enum SelfTest {
             let txt = "央视,#genre#\nCCTV-1,http://tv/1.m3u8\nCCTV-2,http://tv/2.m3u8\n"
             let txtChannels = LiveParser.parse(txt)
             verify("LiveParser.txt", txtChannels.count == 2 && txtChannels.first?.group == "央视" && txtChannels.first?.name == "CCTV-1")
+            // 直播源里的 `$线路名` 后缀不能带进播放地址（实测会导致 404 / CoreMedia 'fmt?' 错误）
+            let suffixM3U = "#EXTM3U\n#EXTINF:-1 group-title=\"4K\",东方卫视4K\nhttps://bp-resource-dfl.bestv.cn/148/3/video.m3u8$LR•IPV4•2『线路1』\n"
+            let suffixChannels = LiveParser.parse(suffixM3U)
+            verify("LiveParser.line-suffix.url", suffixChannels.first?.url == "https://bp-resource-dfl.bestv.cn/148/3/video.m3u8", suffixChannels.first?.url ?? "nil")
+            verify("LiveParser.line-suffix.line", suffixChannels.first?.line == "LR•IPV4•2『线路1』", suffixChannels.first?.line ?? "nil")
+            let suffixTXT = "央视,#genre#\nCCTV-8K,http://192.151.150.154/live/cctv8k.m3u8$LR•IPV4•2『线路1』\n"
+            let suffixTXTChannels = LiveParser.parse(suffixTXT)
+            verify("LiveParser.txt-line-suffix", suffixTXTChannels.first?.url == "http://192.151.150.154/live/cctv8k.m3u8" && suffixTXTChannels.first?.line == "LR•IPV4•2『线路1』", suffixTXTChannels.first?.url ?? "nil")
         }
 
         // 9. 站点类型分类 + 配置解析

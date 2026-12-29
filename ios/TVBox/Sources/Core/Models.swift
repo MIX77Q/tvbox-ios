@@ -209,9 +209,9 @@ enum PlayListParser {
                     let rawURL = String(item[item.index(after: dollar)...]).trimmingCharacters(in: .whitespaces)
                     if rawURL.isEmpty { continue }
                     let name = rawName.isEmpty ? "第\(episodes.count + 1)集" : rawName
-                    episodes.append(Episode(name: name, url: rawURL))
+                    episodes.append(Episode(name: name, url: PlayURL.cleanPlaybackURL(rawURL)))
                 } else {
-                    episodes.append(Episode(name: "第\(episodes.count + 1)集", url: item))
+                    episodes.append(Episode(name: "第\(episodes.count + 1)集", url: PlayURL.cleanPlaybackURL(item)))
                 }
             }
             if episodes.isEmpty { continue }
@@ -234,8 +234,30 @@ enum PlayListParser {
 enum PlayURL {
     static let mediaExts: Set<String> = ["m3u8", "mp4", "flv", "ts", "mov", "m4v", "mkv", "avi", "mpd", "mp3", "m4a", "ogg", "wmv", "rmvb", "webm"]
 
+    /// TVBox 直播 / 点播源常把线路名直接跟在地址后面：`http://host/live.m3u8$LR•IPV4•2『线路1』`。
+    /// `$` 之后是线路标注而不是地址的一部分，原样交给播放器会 404（或把 `?query` 后面搅乱）。
+    /// 这里拆出干净地址与线路名；真实查询参数里也可能出现 `$`（如 `?token=a$b`），
+    /// 只有标注里含非 ASCII 字符（`•`、`『』`、中文线路名等）时才当作线路标注。
+    static func splitLineSuffix(_ raw: String) -> (url: String, line: String?) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let dollar = trimmed.firstIndex(of: "$") else { return (trimmed, nil) }
+        let head = String(trimmed[trimmed.startIndex..<dollar]).trimmingCharacters(in: .whitespaces)
+        let tail = String(trimmed[trimmed.index(after: dollar)...]).trimmingCharacters(in: .whitespaces)
+        let loweredHead = head.lowercased()
+        guard loweredHead.hasPrefix("http://") || loweredHead.hasPrefix("https://"), !tail.isEmpty else {
+            return (trimmed, nil)
+        }
+        guard tail.unicodeScalars.contains(where: { $0.value > 0x7F }) else { return (trimmed, nil) }
+        return (head, tail)
+    }
+
+    /// 剥掉 `$线路名` 标注后的可播放地址。
+    static func cleanPlaybackURL(_ raw: String) -> String {
+        splitLineSuffix(raw).url
+    }
+
     static func isDirect(_ raw: String) -> Bool {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let value = cleanPlaybackURL(raw).lowercased()
         guard value.hasPrefix("http://") || value.hasPrefix("https://") else { return false }
         var path = value
         if let cut = path.firstIndex(where: { $0 == "?" || $0 == "#" }) {

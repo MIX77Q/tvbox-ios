@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct TVBoxApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AppStore.shared
     @StateObject private var settings = AppSettings.shared
 

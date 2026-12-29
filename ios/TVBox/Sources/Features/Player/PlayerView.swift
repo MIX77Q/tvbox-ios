@@ -410,7 +410,14 @@ struct PlayerView: View {
     }
 
     private func loadAndPlay(_ req: PlayRequest, resumeFrom: Double?) {
-        guard let url = HTTP.makeURL(req.url) else {
+        // TVBox 直播/点播地址常带 `$线路名` 标注（如 `.../live.m3u8$LR•IPV4•2『线路1』`），
+        // 这并不是地址的一部分，直接请求会 404；播放入口统一剥掉。
+        let cleanedURL = PlayURL.cleanPlaybackURL(req.url)
+        if cleanedURL != req.url {
+            request.url = cleanedURL
+            Diag.log("url: stripped line suffix -> \(Diag.shortURL(cleanedURL))")
+        }
+        guard let url = HTTP.makeURL(cleanedURL) else {
             loading = false
             errorText = "无效的播放地址"
             return
@@ -424,7 +431,7 @@ struct PlayerView: View {
         playToken = UUID()
         let token = playToken
         Diag.stage("probe")
-        Diag.log("play start: \(Diag.shortURL(req.url)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed)")
+        Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed)")
 
         // HLS 先不探测（分片清单探测没意义），直接交给 AVPlayer
         if MediaInspector.isHLS(url) {
@@ -657,12 +664,22 @@ struct PlayerView: View {
 
     @MainActor
     private func toggleOrientation() {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
-        let mask: UIInterfaceOrientationMask = landscape ? .portrait : .landscapeRight
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-        landscape.toggle()
+        if landscape {
+            landscape = false
+            AppOrientation.shared.returnToPortrait()
+        } else {
+            landscape = true
+            AppOrientation.shared.enterLandscape()
+        }
         scheduleHideControls()
+    }
+
+    /// 退出播放页时把全屏横屏收回来，避免返回后的页面停在横屏。
+    @MainActor
+    private func restorePortraitIfNeeded() {
+        guard landscape else { return }
+        landscape = false
+        AppOrientation.shared.returnToPortrait()
     }
 
     // MARK: - 关闭与进度保存
@@ -675,11 +692,13 @@ struct PlayerView: View {
             duration: player.currentItem?.duration.seconds ?? 0
         )
         request.saveHistory = false
+        restorePortraitIfNeeded()
         dismiss()
     }
 
     @MainActor
     private func cleanup() {
+        restorePortraitIfNeeded()
         saveProgress(
             of: request,
             position: player.currentTime().seconds,
@@ -717,7 +736,7 @@ struct PlayerView: View {
             episodeName: req.episodeName,
             sourceIndex: req.sourceIndex,
             episodeIndex: req.episodeIndex,
-            url: req.url,
+            url: PlayURL.cleanPlaybackURL(req.url),
             position: position,
             duration: rawDuration.isFinite && rawDuration > 0 ? rawDuration : 0,
             date: Date()

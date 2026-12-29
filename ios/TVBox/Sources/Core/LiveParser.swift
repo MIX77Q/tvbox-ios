@@ -6,6 +6,17 @@ struct LiveChannel: Identifiable, Hashable, Sendable {
     let url: String
     let group: String
     let logo: String
+    /// 线路标注（如 `LR•IPV4•2『线路1』`），来自源里 `url$标注` 的 `$` 后半段。
+    let line: String
+
+    init(id: String, name: String, url: String, group: String, logo: String, line: String = "") {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.group = group
+        self.logo = logo
+        self.line = line
+    }
 }
 
 /// 直播源解析：同时支持 M3U（`#EXTINF`）与 TVBox 文本格式（`频道名,#genre#` + `频道名,地址`）。
@@ -44,12 +55,14 @@ enum LiveParser {
                 continue
             }
             let name = pendingName.isEmpty ? "频道\(channels.count + 1)" : pendingName
+            let parts = PlayURL.splitLineSuffix(line)
             channels.append(LiveChannel(
-                id: "\(channels.count)|\(name)|\(line)",
+                id: "\(channels.count)|\(name)|\(parts.url)",
                 name: name,
-                url: line,
+                url: parts.url,
                 group: pendingGroup.isEmpty ? "默认" : pendingGroup,
-                logo: pendingLogo
+                logo: pendingLogo,
+                line: parts.line ?? ""
             ))
             pendingName = ""; pendingGroup = ""; pendingLogo = ""
         }
@@ -71,12 +84,14 @@ enum LiveParser {
             let name = String(line[line.startIndex..<comma]).trimmingCharacters(in: .whitespaces)
             let address = String(line[line.index(after: comma)...]).trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, address.lowercased().hasPrefix("http") else { continue }
+            let parts = PlayURL.splitLineSuffix(address)
             channels.append(LiveChannel(
-                id: "\(channels.count)|\(name)|\(address)",
+                id: "\(channels.count)|\(name)|\(parts.url)",
                 name: name,
-                url: address,
+                url: parts.url,
                 group: group,
-                logo: ""
+                logo: "",
+                line: parts.line ?? ""
             ))
         }
         return channels

@@ -9,6 +9,7 @@ struct RootView: View {
     @State private var tab: AppTab = .home
     @State private var showSearch = false
     @State private var showLive = false
+    @State private var showRotateProbe = false
     @State private var searchSeed = ""
 
     var body: some View {
@@ -55,6 +56,9 @@ struct RootView: View {
                 .environmentObject(store)
                 .environmentObject(settings)
         }
+        .fullScreenCover(isPresented: $showRotateProbe) {
+            RotateProbeView()
+        }
         .overlay {
             probeOverlay
         }
@@ -62,6 +66,9 @@ struct RootView: View {
             if SelfTest.isRequested { await SelfTest.run() }
             if SelfTest.probePage == "records" || SelfTest.probePage == "following" {
                 store.seedProbeDataIfNeeded()
+            }
+            if SelfTest.probePage == "rotate" {
+                showRotateProbe = true
             }
             await store.refreshActiveIfNeeded()
             applyStartTabIfNeeded()

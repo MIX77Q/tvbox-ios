@@ -227,9 +227,14 @@ jobs:
           run_page records 12 -tvbox-ui-probe=records
           run_page following 12 -tvbox-ui-probe=following
           run_page search 12 -tvbox-ui-probe=search
+          # 全屏横屏 → 退出恢复竖屏自检（真实 fullScreenCover 路径）
+          run_page rotate 14 -tvbox-ui-probe=rotate
 
           echo "===== home console: SELFTEST + CHECK ====="
-          grep -a 'SELFTEST\|CHECK ' "sim-report/console-home.log" | sed -E 's/^[0-9T:.Z-]+ //' | head -90 || true
+          grep -a 'SELFTEST\|CHECK ' "sim-report/console-home.log" | sed -E 's/^[0-9T:.Z-]+ //' | head -110 || true
+
+          echo "===== rotate probe ====="
+          grep -a 'ROTATE-PROBE' "sim-report/console-rotate.log" || true
 
           echo "===== crash reports ====="
           ls -lat ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -8 || true
@@ -249,6 +254,8 @@ jobs:
             echo "--- decode / playback diagnostics ---"
             grep -aE "play start|probe:|item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
               "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -50 || true
+            echo "--- orientation log ---"
+            grep -a "orientation:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -12 || true
           fi
           exit 0
 
