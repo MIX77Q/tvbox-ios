@@ -69,8 +69,8 @@ enum EnginePlanner {
 // MARK: - libmpv 可用性 / 自检
 
 enum MPVProbe {
-    static func apiVersion() -> UInt64 {
-        mpv_client_api_version()
+    static func apiVersion() -> UInt {
+        UInt(mpv_client_api_version())
     }
 
     static var available: Bool {
