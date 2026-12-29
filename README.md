@@ -2,7 +2,7 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.4.0**，模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 逐页 UI 截图 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.4.0，未签名，需 Sideloadly / AltStore 自签安装）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.4.0**，[run 52446183056](https://github.com/MIX77Q/tvbox-ios/actions/runs/52446183056) 12/12 步全绿：模拟器编译检查 + 逻辑断言 + 内嵌 Python 自检 + 7 页 UI 截图 + 解码器探测链路 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.4.0 build 6，21,192,022 bytes，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.4.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.4.0/`
 
 ## v1.4.0：4K 解码层面排查工具 + 全量逻辑/UI 自检
 
@@ -39,6 +39,23 @@ SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` 
 - 首页 Hero 轮播原来用 `Timer.publish` 作为 View 存储属性，每次 body 重算都会新建 publisher 重置计时；改为 `.task(id:)` 循环，剧集数或首条变化时才重启。
 - `AppStore.load()`：存档文件存在但解码失败（旧版本/损坏）时原来会让 `entries` 保持为空、首页卡在「还没有配置源」；现在会备份为 `state.json.bak` 并回退到预置配置源。
 - 播放页：`loadAndPlay` 引入播放令牌（`playToken`），探测期间退出页面/切集后不会再启动过期的播放任务。
+
+### 6. CI 实测结果（v1.4.0，run 52446183056）
+
+详细报告见 `dist/v1.4.0-自检报告.md`，逐页截图见 `dist/ui-probe-v1.4.0/`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查（Xcode 16 / Swift 5 / C） | **通过**：v1.4.0 新增的 `MediaProbe.swift`、`Diagnostics.swift`、`tvbox_crash.c`、`SelfTest` 逻辑断言全部编译通过 |
+| 内嵌 CPython | `3.13.18`；`tvbox_init` + `home / category / detail / play` 四步全部 OK，`SELFTEST pythonSummary = ok`；bundle 资源检查 6/6 存在（含 `bootstrap.js`、`Python.framework`、`tvbox_bridge.py`、`base/spider.py`、`Crypto/Cipher/AES.py`、`lxml/etree.py`） |
+| 纯逻辑断言 | **58 条实际执行全部 PASS**（源码 62 个断言点，4 个为互斥 `if/else` 分支；12 组：JSON 清洗/访问器、播放列表、直链判定、相对地址、HTML 清理、小工具、直播源、配置解析与 stats、XBPQ DSL、解码器判定、日志脱敏），`SELFTEST logicSummary = ok`，`CHECK FAIL` 0 条 |
+| 逐页 UI 探针 | 7 个页面（home/detail/player/settings/records/following/search）全部 `ALIVE`、截图全部有效（截图前用 ImageIO 判定 App 已进入前台，**7/7 attempt 1 通过**）、**0 崩溃报告**，`crash-pending.txt` 为空；首页 Hero/海报墙、深色详情页（与参考截图一致）、播放页控制条、设置（含「诊断日志」入口）、记录、追剧、搜索结果海报网格均确认渲染正确 |
+| 播放探针视频 + 解码链路 | CI 现场用 `AVAssetWriter` 生成 6 秒 H.264 `probe.mp4`（123,470 bytes）并放入 App 包；`playback.log` 实测链路：`stage: probe` → `probe: avc1 640x360 24.0fps audio=? dur=6s problem=none` → `stage: starting` → `stage: ready` / `item ready dur=6.0`，即「读轨 → 编码判定 → AVPlayer 解码渲染」真实跑通，无 `item FAILED` |
+| 设备包 | `1.4.0(6)`，21,192,022 bytes；69 个 `.framework`、68 个 `.fwork`、0 个残留 `.so`、19 项 `site-packages`（含 lxml/pyquery/base/Crypto）、无 `_CodeSignature` |
+
+关于 4K 闪退的结论：iOS 原生播放器（AVFoundation）并没有「4K 分辨率」本身这个崩溃条件，4K 资源常见的真实死因是**编码/容器组合**（`hev1` 标记的 HEVC、`av01`/`vp09`、10bit HDR、非常规 fourcc）与**大文件缓冲/WKWebView 自动解码导致的内存被杀**。v1.3.0 已处理后者（`preferredForwardBufferDuration = 8`、AVPlayerLayer 替代 VideoPlayer、WKWebView 禁自动播放 + `v.pause()`/`preload='none'`）；v1.4.0 补上前者：播放前读轨信息，把注定解不了的流在交给 AVPlayer 之前拦下并给出明确文案，同时把编码/位深/HDR/帧率与崩溃现场写进 `Documents/TVBoxLogs`，真机复现后可直接从 **设置 → 诊断日志** 判定是解码器不支持还是 jetsam 内存被杀。
+
+**CI runner 排障记录**：`macos-14` 标签解析成 `macos-14-arm64-us-default`，该账号/仓库下不被支持，新 run 会在 2 秒内被取消（check-run 注解 `The configuration ... is not supported`）；`macos-15` arm64 池受容量限制（注解 `Due to capacity constraints...`），排队 15 分钟后被判失败；最终改到 **`macos-15-intel`** 池，任务立刻拿到 runner。工作流同时加了 `concurrency` 组，避免重复 push 堆积排队任务。
 
 ## v1.3.0：详情页 / 播放页重做，4K 播放闪退处理
 
