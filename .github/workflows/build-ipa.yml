@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,7 +21,12 @@ jobs:
         run: xcodebuild -version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if command -v xcodegen >/dev/null 2>&1; then
+            echo "xcodegen already installed: $(xcodegen --version)"
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install xcodegen
+          fi
 
       - name: Fetch Python-Apple-support (Python.xcframework)
         run: |
@@ -252,7 +257,7 @@ jobs:
             echo "--- playback.log (tail) ---"
             tail -c 5000 "$CONTAINER/Documents/TVBoxLogs/playback.log" 2>/dev/null || true
             echo "--- decode / playback diagnostics ---"
-            grep -aE "play start|probe:|item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
+            grep -aE "play start|probe:|hls probe|hls guard|resolve |item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
               "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -50 || true
             echo "--- orientation log ---"
             grep -a "orientation:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -12 || true
