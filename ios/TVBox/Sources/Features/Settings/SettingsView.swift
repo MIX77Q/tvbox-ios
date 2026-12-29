@@ -647,6 +647,7 @@ private struct AppearanceSettingsView: View {
 private struct PlaybackSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("preferredParse") private var preferredParse = ""
+    @AppStorage("player.limitHLS4K") private var limitHLS4K = true
 
     var body: some View {
         SettingsPage("播放设置") {
@@ -665,6 +666,27 @@ private struct PlaybackSettingsView: View {
             }
 
             InfoCard(text: "播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会先尝试直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路会在列表里标出「默认」。")
+
+            GroupLabel(text: "4K 播放保护")
+            VStack(spacing: 0) {
+                Toggle(isOn: $limitHLS4K) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("HLS 4K / HDR 自动选 1080p")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.text)
+                        Text("探测到 m3u8 最高变体为 4K 或 HDR 时，限制最高分辨率为 1080p，规避原生 4K 解码闪退；关闭后按原始最高清晰度播放。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "MP4 直链会先读轨探测编码：AV1 / VP9 / Dolby Vision / hev1 标记的 HEVC 等已知会解码失败或闪退的组合会被直接拦截并提示；4K/HDR 正常放行。若真机 4K 仍闪退，请到「设置 → 诊断日志」分享日志（含最后阶段与内存占用）。")
         }
     }
 

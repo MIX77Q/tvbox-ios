@@ -692,10 +692,14 @@ struct DetailView: View {
         pending = PendingPlay(ep: episode, src: source, idx: index)
         pendingResume = resumeFrom
         busy = true
+        Diag.stage("resolve")
+        Diag.log("resolve start: site=\(site.key) flag=\(flag) ep=\(episode.name) mem=\(Int(Diag.memoryFootprintMB()))MB")
         Task { @MainActor in
             defer { busy = false }
             do {
                 let result = try await engine.play(context, flag: flag, id: episode.url)
+                Diag.stage("resolve-done")
+                Diag.log("resolve done: url=\(result.url.isEmpty ? "empty" : Diag.shortURL(result.url)) parse=\(result.parse) headers=\(result.headers.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
                 if result.url.isEmpty {
                     alert = AlertMessage(text: "该线路暂时无法解析出播放地址，请切换其他线路或站点")
                     return
@@ -710,6 +714,8 @@ struct DetailView: View {
                     startPlayer(url: result.url, ep: episode, src: source, idx: index, resumeFrom: resumeFrom, headers: result.headers)
                 }
             } catch {
+                Diag.stage("resolve-failed")
+                Diag.log("resolve failed: \(error.localizedDescription)")
                 alert = AlertMessage(text: "播放失败：\(error.localizedDescription)")
             }
         }

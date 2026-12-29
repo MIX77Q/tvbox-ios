@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AVFoundation
+import Darwin
 
 /// 轻量诊断日志。
 ///
@@ -20,6 +21,10 @@ enum Diag {
 
     static let playbackURL: URL = directory.appendingPathComponent("playback.log")
     static let crashPendingURL: URL = directory.appendingPathComponent("crash-pending.txt")
+    static let sessionURL: URL = directory.appendingPathComponent("session.alive")
+
+    private static var currentStageName = "idle"
+    private static var sessionActive = false
 
     private static let queue = DispatchQueue(label: "com.tvbox.diag")
     private static let stampFormatter: DateFormatter = {
@@ -43,10 +48,55 @@ enum Diag {
 
     /// 设置崩溃阶段标记（同时写一行日志）。
     static func stage(_ name: String) {
+        currentStageName = name
         name.withCString { pointer in
             tvbox_crash_set_stage(pointer)
         }
         log("stage: \(name)")
+        writeSessionMarker()
+    }
+
+    // MARK: - 内存 / 异常退出检测
+
+    /// 当前进程物理内存占用（MB），用于判断是否是内存水位过高被 jetsam 杀掉。
+    static func memoryFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { pointer in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), pointer, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.phys_footprint) / 1_048_576.0
+    }
+
+    /// App 进入前台：写入会话标记（最后阶段 + 内存占用），若进程被系统直接杀掉下次启动即可识别。
+    static func markSessionActive() {
+        sessionActive = true
+        writeSessionMarker()
+    }
+
+    /// App 退到后台：视为正常结束，删除会话标记。
+    static func markSessionClean() {
+        sessionActive = false
+        try? FileManager.default.removeItem(at: sessionURL)
+    }
+
+    private static func writeSessionMarker() {
+        guard sessionActive else { return }
+        let text = "stage=\(currentStageName) mem=\(Int(memoryFootprintMB()))MB ts=\(stamp())\n"
+        try? text.write(to: sessionURL, atomically: true, encoding: .utf8)
+    }
+
+    /// 启动时检查上一次前台会话是否「没有崩溃信号、也没有正常退到后台」就结束了：
+    /// 这通常是 jetsam 内存被杀或 watchdog 强杀，把最后阶段与内存占用写进日志方便定位。
+    static func reportAbnormalSessionIfNeeded(archivedCrash: Bool) {
+        defer { try? FileManager.default.removeItem(at: sessionURL) }
+        guard let data = try? String(contentsOf: sessionURL, encoding: .utf8), !data.isEmpty else { return }
+        guard !archivedCrash else { return }
+        let last = data.trimmingCharacters(in: .whitespacesAndNewlines)
+        log("previous run ended without clean backgrounding (no crash signal; likely jetsam/watchdog): \(last)")
     }
 
     private static func append(_ text: String, to url: URL, limit: Int) {
@@ -78,7 +128,10 @@ enum Diag {
     }
 
     /// 若上次运行留下了崩溃现场，把它归档为 `crash-<时间>.txt`，并在 playback.log 里记一行。
-    static func handlePendingCrashIfNeeded() {
+    /// 返回是否归档了崩溃现场（用于区分「有信号崩溃」与「无信号被系统杀掉」）。
+    @discardableResult
+    static func handlePendingCrashIfNeeded() -> Bool {
+        var archived = false
         queue.sync {
             let fm = FileManager.default
             guard let attributes = try? fm.attributesOfItem(atPath: crashPendingURL.path),
@@ -92,7 +145,9 @@ enum Diag {
             try? fm.removeItem(at: crashPendingURL)
             pruneCrashLogs()
             append("[\(stamp())] previous run crashed -> archived to \(dest.lastPathComponent)\n", to: playbackURL, limit: 400_000)
+            archived = true
         }
+        return archived
     }
 
     private static func pruneCrashLogs() {

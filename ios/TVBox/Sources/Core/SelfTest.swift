@@ -346,12 +346,37 @@ enum SelfTest {
         verify("MediaProbe.evaluate.h264", MediaInspector.evaluate(MediaProbe(videoCodec: "avc1", width: 1920, height: 1080, bitDepth: 8)) == nil)
         verify("MediaProbe.evaluate.hvc1-sdr", MediaInspector.evaluate(MediaProbe(videoCodec: "hvc1", width: 3840, height: 2160, bitDepth: 10)) == nil)
         verify("MediaInspector.isHLS", MediaInspector.isHLS(URL(string: "https://a.com/x/index.m3u8?t=1")!) && !MediaInspector.isHLS(URL(string: "https://a.com/x.mp4")!))
+        verify("MediaProbe.evaluate.dolby", MediaInspector.evaluate(MediaProbe(videoCodec: "dvh1", width: 3840, height: 2160, bitDepth: 10)) != nil)
+        verify("MediaProbe.evaluate.vvc", MediaInspector.evaluate(MediaProbe(videoCodec: "vvc1", width: 3840, height: 2160)) != nil)
+        let hlsMaster = """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1.640028,mp4a.40.2"
+        720.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=18000000,RESOLUTION=3840x2160,FRAME-RATE=25.000,CODECS="hvc1.2.4.L153.B0,ec-3",VIDEO-RANGE=PQ
+        4k.m3u8
+        """
+        let variants = MediaInspector.parseHLSMaster(hlsMaster)
+        verify("HLS.variants", variants.count == 2 && variants.first?.width == 1280, "\(variants.count)")
+        verify("HLS.attributes", variants.last?.codecs.count == 2 && variants.last?.height == 2160 && variants.last?.videoRange == "PQ" && variants.last?.frameRate == 25, variants.last?.codecs.joined(separator: "+") ?? "nil")
+        let hlsProbe = MediaInspector.probeFromHLSVariants(variants)
+        verify("HLS.probe.top4k-hdr", hlsProbe.videoCodec == "hvc1" && hlsProbe.is4K && hlsProbe.transfer == "PQ" && hlsProbe.problem == nil, hlsProbe.summary)
+        let dvMaster = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=20000000,RESOLUTION=3840x2160,CODECS=\"dvh1.05.06,ec-3\",VIDEO-RANGE=PQ\n4k.m3u8\n"
+        let dvProbe = MediaInspector.probeFromHLSVariants(MediaInspector.parseHLSMaster(dvMaster))
+        verify("HLS.probe.dolby-blocked", dvProbe.problem != nil, dvProbe.problem ?? "nil")
+        verify("HLS.media-playlist-empty", MediaInspector.parseHLSMaster("#EXTM3U\n#EXTINF:6,\nseg1.ts\n#EXT-X-ENDLIST\n").isEmpty)
 
         // 12. 诊断日志脱敏
         do {
             let short = Diag.shortURL("https://a.com/x/y.mp4?token=secret123&sig=abc")
             verify("Diag.shortURL.redact", short.contains("https://a.com/x/y.mp4") && short.contains("?<") && !short.contains("secret123"), short)
         }
+
+        // 13. 播放页手势计算
+        verify("PlayerGestureMath.clamp", PlayerGestureMath.clamp(1.5, 0, 1) == 1 && PlayerGestureMath.clamp(-0.2, 0, 1) == 0)
+        verify("PlayerGestureMath.seekSpan", PlayerGestureMath.seekSpan(duration: 40) == 30 && PlayerGestureMath.seekSpan(duration: 400) == 100 && PlayerGestureMath.seekSpan(duration: 4000) == 180 && PlayerGestureMath.seekSpan(duration: 0) == 30)
+        verify("PlayerGestureMath.seekTarget", abs(PlayerGestureMath.seekTarget(start: 50, translationX: 100, width: 400, duration: 600, span: 60) - 65) < 0.001)
+        verify("PlayerGestureMath.seekTarget.clamp", PlayerGestureMath.seekTarget(start: 5, translationX: -100, width: 400, duration: 600, span: 60) == 0 && PlayerGestureMath.seekTarget(start: 590, translationX: 200, width: 400, duration: 600, span: 60) == 600)
+        verify("PlayerGestureMath.vertical", abs(PlayerGestureMath.verticalValue(start: 0.5, translationY: -100, height: 400) - 0.8) < 0.001 && PlayerGestureMath.verticalValue(start: 0.5, translationY: 1000, height: 400) == 0)
 
         return failed
     }

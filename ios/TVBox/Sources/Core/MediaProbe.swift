@@ -29,8 +29,18 @@ struct MediaProbe: Sendable {
     }
 }
 
+/// HLS 主清单里的一个清晰度变体（`#EXT-X-STREAM-INF`）。
+struct HLSVariant: Sendable, Equatable {
+    var bandwidth: Int = 0
+    var width: Int = 0
+    var height: Int = 0
+    var codecs: [String] = []
+    var frameRate: Double = 0
+    var videoRange: String = ""
+}
+
 /// 播放前的解码器层面探测：读容器里的视频/音频轨信息（编码 fourcc、分辨率、位深、色彩传递函数/HDR、帧率），
-/// 判定 iOS 原生播放器是否可能不支持（AV1 / VP9 / hev1 标记的 HEVC / HDR 且设备不支持等）。
+/// 判定 iOS 原生播放器是否可能不支持（AV1 / VP9 / hev1 标记的 HEVC / 杜比视界 / 设备不支持 HDR 等）。
 enum MediaInspector {
     static func fourCC(_ code: FourCharCode) -> String {
         let bytes: [UInt8] = [
@@ -107,12 +117,128 @@ enum MediaInspector {
         return value
     }
 
+    // MARK: - HLS 主清单探测
+
+    /// 解析 HLS 主清单里的所有 `#EXT-X-STREAM-INF` 变体（媒体清单 / 非法文本返回空数组）。
+    static func parseHLSMaster(_ text: String) -> [HLSVariant] {
+        guard text.contains("#EXT-X-STREAM-INF") else { return [] }
+        var variants: [HLSVariant] = []
+        var pending: [String: String]?
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("#EXT-X-STREAM-INF:") {
+                pending = parseHLSAttributes(String(line.dropFirst("#EXT-X-STREAM-INF:".count)))
+            } else if line.hasPrefix("#") || line.isEmpty {
+                continue
+            } else if let attrs = pending {
+                pending = nil
+                var variant = HLSVariant()
+                variant.bandwidth = Int(attrs["BANDWIDTH"] ?? "") ?? 0
+                if let resolution = attrs["RESOLUTION"] {
+                    let parts = resolution.lowercased().split(separator: "x")
+                    if parts.count == 2 {
+                        variant.width = Int(parts[0]) ?? 0
+                        variant.height = Int(parts[1]) ?? 0
+                    }
+                }
+                if let codecs = attrs["CODECS"] {
+                    variant.codecs = codecs.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+                variant.frameRate = Double(attrs["FRAME-RATE"] ?? "") ?? 0
+                variant.videoRange = attrs["VIDEO-RANGE"] ?? ""
+                variants.append(variant)
+            }
+        }
+        return variants
+    }
+
+    /// 解析 `KEY=VALUE,KEY="a,b"` 形式的 HLS 属性列表（引号内逗号不切分）。
+    static func parseHLSAttributes(_ text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        var key = ""
+        var value = ""
+        var inQuotes = false
+        var readingKey = true
+        func commit() {
+            let name = key.trimmingCharacters(in: .whitespaces).uppercased()
+            if !name.isEmpty { result[name] = value.trimmingCharacters(in: .whitespaces) }
+            key = ""
+            value = ""
+            readingKey = true
+        }
+        for ch in text {
+            if inQuotes {
+                if ch == "\"" { inQuotes = false } else { value.append(ch) }
+                continue
+            }
+            if ch == "\"" {
+                inQuotes = true
+                continue
+            }
+            if ch == "=" && readingKey {
+                readingKey = false
+                continue
+            }
+            if ch == "," && !readingKey {
+                commit()
+                continue
+            }
+            if readingKey { key.append(ch) } else { value.append(ch) }
+        }
+        commit()
+        return result
+    }
+
+    /// 从 HLS 主清单变体推导 MediaProbe（取分辨率最高的变体）。
+    static func probeFromHLSVariants(_ variants: [HLSVariant]) -> MediaProbe {
+        var probe = MediaProbe()
+        guard let top = variants.max(by: { lhs, rhs in
+            let l = max(lhs.width, lhs.height)
+            let r = max(rhs.width, rhs.height)
+            if l != r { return l < r }
+            return lhs.bandwidth < rhs.bandwidth
+        }) else { return probe }
+        probe.width = top.width
+        probe.height = top.height
+        probe.fps = top.frameRate
+        for codec in top.codecs {
+            let lower = codec.lowercased()
+            for prefix in ["dvh1", "dvhe", "dva1", "dvav", "av01", "vp09", "vp08", "hev1", "hvc1", "avc1", "mp4v", "vvc1", "vvi1"] {
+                if lower.hasPrefix(prefix) {
+                    probe.videoCodec = prefix
+                    break
+                }
+            }
+            if probe.videoCodec != "?" { break }
+        }
+        let range = top.videoRange.uppercased()
+        if range.contains("PQ") || range.contains("HDR10") {
+            probe.transfer = "PQ"
+        } else if range.contains("HLG") {
+            probe.transfer = "HLG"
+        }
+        probe.problem = evaluate(probe)
+        return probe
+    }
+
+    /// 抓取并解析 HLS 主清单；媒体清单 / 请求失败返回 nil（不拦截，直接交给 AVPlayer）。
+    static func inspectHLS(url: URL, headers: [String: String]) async -> MediaProbe? {
+        guard let text = try? await HTTP.fetchText(url.absoluteString, headers: headers, timeout: 5) else { return nil }
+        let variants = parseHLSMaster(text)
+        guard !variants.isEmpty else { return nil }
+        return probeFromHLSVariants(variants)
+    }
+
     /// 判定已知的不可播组合。宁可在这里给出明确文案，也不要让 AVPlayer 去解一个它注定处理不了的流。
     static func evaluate(_ probe: MediaProbe) -> String? {
         let codec = probe.videoCodec.lowercased()
-        let unsupported = ["av01", "vp09", "vp08", "mp4v", "mpg4", "mjpa", "mjpb", "ap4h", "apch"]
+        let unsupported = ["av01", "vp09", "vp08", "mp4v", "mpg4", "mjpa", "mjpb", "ap4h", "apch", "vvc1", "vvi1"]
         if unsupported.contains(codec) {
             return "该视频编码为 \(codec.uppercased())，iOS 原生播放器不支持，无法播放。请换其他线路或清晰度。"
+        }
+        let dolby = ["dvh1", "dvhe", "dva1", "dvav"]
+        if dolby.contains(codec) {
+            return "该视频是 Dolby Vision（\(codec)），iOS 原生播放器解码极易失败或闪退，已拦截。请换 SDR / 普通 HEVC 线路或清晰度。"
         }
         if codec == "hev1" {
             return "该 MP4 的 HEVC 流标记为 hev1（Apple 播放器只支持 hvc1），无法直接播放。请换其他线路或清晰度。"

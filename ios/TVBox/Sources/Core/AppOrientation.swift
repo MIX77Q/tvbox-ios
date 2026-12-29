@@ -42,6 +42,15 @@ final class AppOrientation {
         }
     }
 
+    /// 离开播放页兜底：无论之前状态如何，收回横屏支持并确保回到竖屏（避免异常路径把横屏状态漏到其他页面）。
+    func finishPlayerSession() {
+        if !isPad { allowsLandscape = false }
+        refreshSupportedOrientations()
+        if let scene = activeScene, scene.interfaceOrientation.isLandscape {
+            requestGeometry(.portrait)
+        }
+    }
+
     /// 当前前台场景的方向（日志 / 自检用）。
     var sceneOrientationRaw: Int {
         activeScene?.interfaceOrientation.rawValue ?? 0
