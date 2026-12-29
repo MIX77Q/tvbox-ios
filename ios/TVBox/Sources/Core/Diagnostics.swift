@@ -73,15 +73,8 @@ enum Diag {
     /// 启动时调用：安装信号处理器 + NSException 处理器。
     static func installCrashHandler() {
         tvbox_install_crash_handler(directory.path)
-        NSSetUncaughtExceptionHandler { exception in
-            let symbols = exception.callStackSymbols.joined(separator: "\n")
-            let text = "\n=== NSException \(exception.name.rawValue): \(exception.reason ?? "") ===\n\(symbols)\n"
-            if let data = text.data(using: .utf8), let handle = try? FileHandle(forWritingTo: crashPendingURL) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
-            }
-        }
+        // 必须传顶层函数引用：@convention(c) 闭包里引用静态成员会被判为「捕获上下文」而编译失败
+        NSSetUncaughtExceptionHandler(tvboxUncaughtExceptionHandler)
     }
 
     /// 若上次运行留下了崩溃现场，把它归档为 `crash-<时间>.txt`，并在 playback.log 里记一行。
@@ -119,8 +112,11 @@ enum Diag {
         let system = ProcessInfo.processInfo.operatingSystemVersionString
         var uts = utsname()
         uname(&uts)
-        let machine = withUnsafePointer(to: &uts.machine) {
-            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: uts.machine)) { String(cString: $0) }
+        // 先拷到局部变量：直接 &uts.machine 会与读取 uts.machine 触发独占访问冲突
+        var machineBuffer = uts.machine
+        let machineCapacity = MemoryLayout.size(ofValue: machineBuffer)
+        let machine = withUnsafePointer(to: &machineBuffer) {
+            $0.withMemoryRebound(to: CChar.self, capacity: machineCapacity) { String(cString: $0) }
         }
         log("===== launch v\(version)(\(build)) machine=\(machine) iOS=\(system) hdrEligible=\(AVPlayerHDR.isEligible) =====")
     }
@@ -178,4 +174,14 @@ enum AVPlayerHDR {
     static var isEligible: Bool {
         AVPlayer.eligibleForHDRPlayback
     }
+}
+
+/// 未捕获 NSException 的处理器（顶层函数才能作为 C 函数指针传给 NSSetUncaughtExceptionHandler）。
+private func tvboxUncaughtExceptionHandler(_ exception: NSException) {
+    let symbols = exception.callStackSymbols.joined(separator: "\n")
+    let text = "\n=== NSException \(exception.name.rawValue): \(exception.reason ?? "") ===\n\(symbols)\n"
+    guard let data = text.data(using: .utf8), let handle = try? FileHandle(forWritingTo: Diag.crashPendingURL) else { return }
+    defer { try? handle.close() }
+    _ = try? handle.seekToEnd()
+    try? handle.write(contentsOf: data)
 }
