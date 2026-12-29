@@ -708,6 +708,8 @@ private struct AppearanceSettingsView: View {
 private struct PlaybackSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("preferredParse") private var preferredParse = ""
+    @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
+    @AppStorage("player.preferMPV") private var preferMPV = false
 
     var body: some View {
         SettingsPage("播放设置") {
@@ -727,8 +729,44 @@ private struct PlaybackSettingsView: View {
 
             InfoCard(text: "播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会先尝试直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路会在列表里标出「默认」。")
 
-            GroupLabel(text: "4K / HDR")
-            InfoCard(text: "4K / HDR 视频不做清晰度限制，按原始最高画质播放（HLS 主清单只用来识别并拦截原生播放器无法解码的编码：AV1 / VP9 / Dolby Vision / VVC / hev1）。MP4 直链会先读轨探测编码，4K HEVC（hvc1）与 HDR 正常放行。Python 网盘蜘蛛（夸克 / 玩偶等）返回的本机代理流会直接交给 AVPlayer 播放，不再进网页嗅探。若 4K 仍异常，请到「设置 → 诊断日志」分享日志。")
+            GroupLabel(text: "播放内核（AVPlayer + libmpv 双引擎）")
+            VStack(spacing: 0) {
+                Toggle(isOn: $autoFallbackMPV) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("自动回退 libmpv")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.text)
+                        Text("AVPlayer 不支持的封装 / 编码（MKV、FLV、TS、AV1/VP9/VVC、Dolby Vision、无参数集 hev1 等），或 AVPlayer 打开失败、25 秒起播超时时，自动切换到 libmpv 内核继续播放。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                Divider().padding(.leading, 14)
+
+                Toggle(isOn: $preferMPV) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("优先使用 libmpv 内核")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.text)
+                        Text("所有视频都先用 libmpv 播放（画中画 / AirPlay 2 不可用）；关闭时默认使用 AVPlayer，保留画中画与 AirPlay 2。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .tint(Palette.accent)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "主引擎 AVPlayer 提供画中画（PiP）与 AirPlay 2（播放页顶栏的 AirPlay 按钮）。回退引擎 libmpv（MPVKit / mpv 0.42 + FFmpeg）负责 AVPlayer 解不了的封装与编码，以及运行期失败兜底；播放页「更多」里也可手动切换内核。\n\n4K / HDR 不做清晰度限制，按原始最高画质播放；MP4 直链会先解析容器盒（编码 / 位深 / HDR / 参数集），hev1 通过本机中继改写为 hvc1 后再交给 AVPlayer。")
+            InfoCard(text: "若播放异常，请到「设置 → 诊断日志」分享日志：日志里会记录 `box probe:`、`engine:`（引擎决策 / 回退原因）与 `mpv:` 事件。")
         }
     }
 

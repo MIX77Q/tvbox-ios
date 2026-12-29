@@ -88,6 +88,8 @@ struct RootView: View {
                 PlayerView(request: SelfTest.demoPlayRequest)
             case "player-land":
                 PlayerView(request: SelfTest.demoPlayRequest, initialLandscape: true)
+            case "player-mpv":
+                PlayerView(request: SelfTest.demoPlayRequest, initialBackend: .mpv)
             case "settings":
                 SettingsView()
             case "records":

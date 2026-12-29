@@ -34,6 +34,12 @@ struct PlayerQueue {
     let resolve: (Episode) async -> PlayResolution?
 }
 
+/// 播放页当前使用的内核。
+enum PlayerBackend: String {
+    case avplayer
+    case mpv
+}
+
 /// 播放页 HUD：手势调节 / 快进提示。
 enum PlayerHUD: Equatable {
     case text(icon: String, text: String)
@@ -75,6 +81,17 @@ struct PlayerView: View {
     @State private var showEpisodes = false
     @State private var landscape = false
 
+    // 双内核：AVPlayer 主引擎（画中画 / AirPlay 2）+ libmpv 自动回退
+    @State private var backend: PlayerBackend = .avplayer
+    @State private var mpvController: MPVPlayerController?
+    @State private var forcedEngine: PlayerEngineKind? = nil
+    @State private var avFallbackTried = false
+    @State private var currentPlayURL: URL?
+    @State private var currentHeaders: [String: String] = [:]
+    @State private var fallbackTask: Task<Void, Never>?
+    @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
+    @AppStorage("player.preferMPV") private var preferMPV = false
+
     // 交互增强
     @State private var controlsLocked = false
     @State private var fillVideo = false
@@ -106,11 +123,15 @@ struct PlayerView: View {
 
     private let speedOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
 
-    init(request: PlayRequest, queue: PlayerQueue? = nil, initialLandscape: Bool = false) {
+    init(request: PlayRequest, queue: PlayerQueue? = nil, initialLandscape: Bool = false, initialBackend: PlayerEngineKind? = nil) {
         self.queue = queue
         _request = State(initialValue: request)
         _currentIndex = State(initialValue: request.episodeIndex)
         _landscape = State(initialValue: initialLandscape)
+        _forcedEngine = State(initialValue: initialBackend)
+        if initialBackend == .mpv {
+            _backend = State(initialValue: .mpv)
+        }
     }
 
     private var canNextEpisode: Bool {
@@ -130,12 +151,18 @@ struct PlayerView: View {
             ZStack {
                 Color.black
 
-                PlayerLayerView(player: player, fill: fillVideo) { layer in
-                    DispatchQueue.main.async {
-                        handleLayerReady(layer)
+                if backend == .mpv, let mpvController = mpvController {
+                    MPVGLHostView(controller: mpvController)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                } else {
+                    PlayerLayerView(player: player, fill: fillVideo) { layer in
+                        DispatchQueue.main.async {
+                            handleLayerReady(layer)
+                        }
                     }
+                    .ignoresSafeArea()
                 }
-                .ignoresSafeArea()
 
             if errorText == nil {
                 PlayerGestureOverlay(
@@ -203,6 +230,8 @@ struct PlayerView: View {
             guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             loading = false
+            Diag.log("item failed to play to end: \(error?.localizedDescription ?? "unknown")")
+            if tryFallbackToMPV(reason: "failed-to-end") { return }
             errorText = error?.localizedDescription ?? "播放中断"
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
@@ -243,13 +272,28 @@ struct PlayerView: View {
                     .foregroundColor(.white)
                     .lineLimit(1)
                 if !request.episodeName.isEmpty {
-                    Text(request.episodeName)
+                    Text(backend == .mpv ? "\(request.episodeName) · libmpv" : request.episodeName)
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.72))
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
+            if backend == .avplayer {
+                ZStack {
+                    Circle().fill(.ultraThinMaterial)
+                    AirPlayRoutePicker()
+                        .frame(width: 34, height: 34)
+                }
+                .frame(width: 38, height: 38)
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(colors: [Color.white.opacity(0.60), Color.white.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.9
+                    )
+                )
+                .shadow(color: Color.black.opacity(0.28), radius: 8, y: 3)
+            }
             PlayerCircleButton(icon: "lock.open", size: 38) { lockControls() }
         }
         .padding(.leading, 14 + (landscape ? notchTop : 0))
@@ -410,7 +454,7 @@ struct PlayerView: View {
                 Label(fillVideo ? "画面：适应屏幕" : "画面：填充屏幕", systemImage: "aspectratio")
             }
 
-            if AVPictureInPictureController.isPictureInPictureSupported() {
+            if backend == .avplayer, AVPictureInPictureController.isPictureInPictureSupported() {
                 Button {
                     togglePiP()
                 } label: {
@@ -456,6 +500,22 @@ struct PlayerView: View {
                             }
                         }
                     }
+                }
+            }
+
+            Divider()
+
+            if backend == .mpv {
+                Button {
+                    switchEngine(to: .avplayer)
+                } label: {
+                    Label("当前 libmpv · 切回 AVPlayer（画中画 / AirPlay）", systemImage: "airplayvideo")
+                }
+            } else {
+                Button {
+                    switchEngine(to: .mpv)
+                } label: {
+                    Label("当前 AVPlayer · 切换到 libmpv", systemImage: "cpu")
                 }
             }
         } label: {
@@ -509,6 +569,13 @@ struct PlayerView: View {
                 Button("关闭") { closePlayer() }
                     .buttonStyle(.bordered)
                     .tint(.white)
+                if backend == .avplayer, MPVProbe.available {
+                    Button("用 libmpv 播放") {
+                        switchEngine(to: .mpv)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white)
+                }
             }
             .padding(.top, 2)
         }
@@ -573,6 +640,7 @@ struct PlayerView: View {
             player.removeTimeObserver(token)
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.4, preferredTimescale: 600), queue: .main) { time in
+            guard self.backend == .avplayer else { return }
             let seconds = time.seconds
             if !self.isScrubbing, seconds.isFinite {
                 self.currentTime = seconds
@@ -592,6 +660,7 @@ struct PlayerView: View {
         timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { observed, _ in
             let status = observed.timeControlStatus
             DispatchQueue.main.async {
+                guard self.backend == .avplayer else { return }
                 self.isPlaying = status == .playing
                 self.isBuffering = status == .waitingToPlayAtSpecifiedRate
                 if self.isPlaying {
@@ -625,23 +694,42 @@ struct PlayerView: View {
         selectedAudio = nil
         selectedSubtitle = nil
         boostActive = false
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        avFallbackTried = false
+        currentPlayURL = url
+        currentHeaders = req.headers
         playToken = UUID()
         let token = playToken
+        let forced: PlayerEngineKind? = forcedEngine ?? (preferMPV ? .mpv : nil)
         Diag.stage("probe")
-        Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed)")
+        Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed) forced=\(forced?.rawValue ?? "auto")")
 
-        // HLS：抓主清单判断最高变体的编码 / 分辨率 / HDR（只拦原生解不了的编码，4K/HDR 原样放行不降清晰度）
+        // 强制 libmpv（设置 / 手动切换 / 自检探针）：不经 AVFoundation 探测，直接交给 mpv
+        if forced == .mpv, MPVProbe.available {
+            startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: "forced-mpv", isFallback: false)
+            return
+        }
+
+        // HLS：抓主清单判断最高变体的编码 / 分辨率 / HDR；AVPlayer 不支持时按引擎决策回退 libmpv
         if MediaInspector.isHLS(url) {
             Task { @MainActor in
                 let hlsProbe = await MediaInspector.inspectHLS(url: url, headers: req.headers)
                 guard token == playToken else { return }
                 if let probe = hlsProbe {
                     Diag.log("hls probe: \(probe.summary) problem=\(probe.problem ?? "none")")
-                    if let problem = probe.problem {
+                    let decision = EnginePlanner.decide(raw: RawStreamProbe(), probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+                    if let blocked = decision.blockedMessage {
                         loading = false
                         Diag.stage("probe-blocked")
-                        Diag.log("hls probe blocked playback: \(problem)")
-                        errorText = problem + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
+                        Diag.log("hls probe blocked playback: \(blocked)")
+                        teardownMPVIfNeeded()
+                        errorText = blocked + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
+                        return
+                    }
+                    if decision.engine == .mpv {
+                        Diag.log("engine: hls -> libmpv reason=\(decision.reason)")
+                        startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: decision.reason, isFallback: true)
                         return
                     }
                     startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K, headers: req.headers)
@@ -652,24 +740,15 @@ struct PlayerView: View {
             return
         }
 
-        // 解码器层面探测（两层）：
-        // 1) 直接读文件字节解析 MP4 box（不依赖 AVFoundation 能否打开容器）：拿到真实编码 / profile / 位深 / HDR / hvcC 参数集，
-        //    hev1 标记的 HEVC 通过本地中继改写成 hvc1 后再交给 AVPlayer；
-        // 2) AVFoundation 读轨探测，判定已知不可播组合，写入诊断日志。
+        // 非 HLS：容器盒探测 -> （如 AVPlayer 可用且需要）hev1 中继 -> 引擎决策 -> AVFoundation 探测
         Task { @MainActor in
             let raw = await MP4RawInspector.inspect(url: url, headers: req.headers)
             guard token == playToken else { return }
             Diag.log("box probe: \(raw.summary)")
-            if let problem = raw.problem {
-                loading = false
-                Diag.stage("probe-blocked")
-                Diag.log("box probe blocked playback: \(problem)")
-                errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
-                return
-            }
             var playURL = url
             var assetHeaders = req.headers
-            if raw.needsHEVCPatch {
+            let preDecision = EnginePlanner.decide(raw: raw, probe: MediaProbe(), forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+            if preDecision.blockedMessage == nil, preDecision.engine == .avplayer, raw.needsHEVCPatch {
                 if let relayed = StreamRelay.shared.register(
                     url: url,
                     headers: req.headers,
@@ -684,24 +763,38 @@ struct PlayerView: View {
                     Diag.log("box patch: relay unavailable, fallback to direct url")
                 }
             }
-            let probeURL = playURL
-            let probeHeaders = assetHeaders
-            let probe = await withTimeoutSeconds(12) { await MediaInspector.inspect(url: probeURL, headers: probeHeaders) } ?? MediaProbe()
-            guard token == playToken else { return }
-            Diag.log("probe: \(probe.summary) problem=\(probe.problem ?? "none")")
-            if let problem = probe.problem {
+            var probe = MediaProbe()
+            if preDecision.blockedMessage == nil, preDecision.engine == .avplayer {
+                let probeURL = playURL
+                let probeHeaders = assetHeaders
+                probe = await withTimeoutSeconds(12) { await MediaInspector.inspect(url: probeURL, headers: probeHeaders) } ?? MediaProbe()
+                guard token == playToken else { return }
+                Diag.log("probe: \(probe.summary) problem=\(probe.problem ?? "none")")
+            }
+            let decision = EnginePlanner.decide(raw: raw, probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+            if let blocked = decision.blockedMessage {
                 loading = false
                 Diag.stage("probe-blocked")
-                Diag.log("probe blocked playback: \(problem)")
-                errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
+                Diag.log("probe blocked playback: \(blocked)")
+                teardownMPVIfNeeded()
+                errorText = blocked + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
                 return
             }
+            if decision.engine == .mpv {
+                Diag.log("engine: box/probe -> libmpv reason=\(decision.reason)")
+                startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: decision.reason, isFallback: true)
+                return
+            }
+            Diag.log("engine: avplayer reason=\(decision.reason) 4k=\(raw.is4K || probe.is4K) mem=\(Int(Diag.memoryFootprintMB()))MB")
             startItem(req, url: playURL, resumeFrom: resumeFrom, is4K: raw.is4K || probe.is4K, headers: assetHeaders)
         }
     }
 
     @MainActor
     private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?, is4K: Bool, headers: [String: String]) {
+        teardownMPVIfNeeded()
+        fallbackTask?.cancel()
+        fallbackTask = nil
         statusObservation?.invalidate()
         statusObservation = nil
 
@@ -733,6 +826,136 @@ struct PlayerView: View {
         Diag.stage("starting")
         player.play()
         scheduleHideControls()
+        startFallbackWatchdog(token: playToken, episode: req.episodeName)
+    }
+
+    // MARK: - 双内核：libmpv 回退与手动切换
+
+    @MainActor
+    private func startMPV(url: URL, headers: [String: String], resumeFrom: Double?, reason: String, isFallback: Bool) {
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        statusObservation?.invalidate()
+        statusObservation = nil
+        if backend == .avplayer {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            pipController?.stopPictureInPicture()
+            pipActive = false
+        }
+        audioGroup = nil
+        subtitleGroup = nil
+        selectedAudio = nil
+        selectedSubtitle = nil
+        backend = .mpv
+        if mpvController == nil {
+            let controller = MPVPlayerController()
+            bindMPVCallbacks(controller)
+            mpvController = controller
+        }
+        loading = true
+        errorText = nil
+        isBuffering = true
+        isPlaying = false
+        bufferedTime = 0
+        Diag.stage("mpv-start")
+        Diag.log("engine: mpv start \(Diag.shortURL(url.absoluteString)) reason=\(reason) startAt=\(resumeFrom.map { String(format: "%.1f", $0) } ?? "-") headers=\(headers.keys.sorted().joined(separator: ",")) fallback=\(isFallback) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        mpvController?.load(url: url.absoluteString, headers: headers, startAt: resumeFrom)
+        scheduleHideControls()
+    }
+
+    @MainActor
+    private func bindMPVCallbacks(_ controller: MPVPlayerController) {
+        controller.onTime = { position, duration in
+            guard self.backend == .mpv else { return }
+            if !self.isScrubbing, position.isFinite {
+                let value = max(0, position)
+                self.currentTime = value
+                self.scrubValue = value
+                self.bufferedTime = max(self.bufferedTime, value)
+            }
+            if duration.isFinite, duration > 0 {
+                self.duration = duration
+            }
+        }
+        controller.onState = { playing, buffering in
+            guard self.backend == .mpv else { return }
+            self.isPlaying = playing
+            self.isBuffering = buffering
+            if playing, !buffering {
+                self.loading = false
+                self.scheduleHideControls()
+            }
+        }
+        controller.onFileLoaded = { duration in
+            guard self.backend == .mpv else { return }
+            self.loading = false
+            if duration.isFinite, duration > 0 { self.duration = duration }
+            self.mpvController?.setSpeed(self.speed)
+            Diag.log("mpv: file loaded dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            self.scheduleHideControls()
+        }
+        controller.onEnded = {
+            guard self.backend == .mpv else { return }
+            self.handleEnded()
+        }
+        controller.onError = { message in
+            guard self.backend == .mpv else { return }
+            self.loading = false
+            self.errorText = "libmpv 无法播放：\(message)"
+            Diag.log("mpv: error \(message)")
+        }
+    }
+
+    /// 从 libmpv 切回 AVPlayer 时释放 mpv 实例与 GL 视图。
+    @MainActor
+    private func teardownMPVIfNeeded() {
+        guard mpvController != nil || backend == .mpv else { return }
+        mpvController?.shutdown()
+        mpvController = nil
+        backend = .avplayer
+        isBuffering = false
+        isPlaying = false
+    }
+
+    /// AVPlayer 运行期失败 / 起播超时：在开启自动回退时切到 libmpv 并尽量从当前位置续播。
+    @MainActor
+    @discardableResult
+    private func tryFallbackToMPV(reason: String) -> Bool {
+        guard backend == .avplayer, autoFallbackMPV, MPVProbe.available, !avFallbackTried,
+              forcedEngine != .avplayer, let url = currentPlayURL else { return false }
+        avFallbackTried = true
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        let position = currentTime > 1 ? currentTime : (request.resumeFrom ?? 0)
+        Diag.log("engine: fallback avplayer -> mpv reason=\(reason) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        showHUD(.text(icon: "arrow.triangle.2.circlepath", text: "AVPlayer 无法播放，改用 libmpv"), autoHide: 2.4)
+        startMPV(url: url, headers: currentHeaders, resumeFrom: position > 1 ? position : nil, reason: "fallback:\(reason)", isFallback: true)
+        return true
+    }
+
+    @MainActor
+    private func startFallbackWatchdog(token: UUID, episode: String) {
+        fallbackTask?.cancel()
+        guard autoFallbackMPV, forcedEngine != .avplayer else { return }
+        fallbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            guard !Task.isCancelled, token == playToken, backend == .avplayer, loading else { return }
+            let status = player.currentItem?.status.rawValue ?? -1
+            Diag.log("engine: avplayer start timeout (episode=\(episode) itemStatus=\(status) tcs=\(player.timeControlStatus.rawValue))")
+            _ = tryFallbackToMPV(reason: "start-timeout")
+        }
+    }
+
+    @MainActor
+    private func switchEngine(to target: PlayerEngineKind) {
+        let position = currentTime > 1 ? currentTime : (request.resumeFrom ?? 0)
+        forcedEngine = target
+        avFallbackTried = false
+        Diag.log("engine: manual switch -> \(target.rawValue) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        if target == .avplayer { teardownMPVIfNeeded() }
+        showHUD(.text(icon: "cpu", text: target == .mpv ? "已切换到 libmpv 内核" : "已切换到 AVPlayer 内核"), autoHide: 1.4)
+        loadAndPlay(request, resumeFrom: position > 1 ? position : nil)
     }
 
     private func logErrorLogs() {
@@ -747,6 +970,8 @@ struct PlayerView: View {
     private func handleItemStatus(_ status: AVPlayerItem.Status, itemDuration: Double, error: String?, resumeFrom: Double?) {
         switch status {
         case .readyToPlay:
+            fallbackTask?.cancel()
+            fallbackTask = nil
             Diag.stage("ready")
             Diag.log("item ready dur=\(String(format: "%.1f", itemDuration.isFinite ? itemDuration : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
@@ -762,10 +987,11 @@ struct PlayerView: View {
             loadMediaGroups()
         case .failed:
             loading = false
-            errorText = error ?? "播放失败（格式不支持或地址已失效）"
             Diag.stage("failed")
             Diag.log("item FAILED: \(error ?? "unknown") mem=\(Int(Diag.memoryFootprintMB()))MB")
             logErrorLogs()
+            if tryFallbackToMPV(reason: "avplayer-failed") { return }
+            errorText = error ?? "播放失败（格式不支持或地址已失效）"
         case .unknown:
             break
         @unknown default:
@@ -789,6 +1015,10 @@ struct PlayerView: View {
     }
 
     private func togglePiP() {
+        if backend == .mpv {
+            showHUD(.text(icon: "pip", text: "libmpv 内核不支持画中画，可切回 AVPlayer"))
+            return
+        }
         guard AVPictureInPictureController.isPictureInPictureSupported() else {
             showHUD(.text(icon: "pip", text: "当前设备不支持画中画"))
             return
@@ -840,6 +1070,16 @@ struct PlayerView: View {
     // MARK: - 播放控制
 
     private func togglePlay() {
+        if backend == .mpv {
+            if isPlaying {
+                mpvController?.togglePause()
+                showControls()
+            } else {
+                mpvController?.togglePause()
+                scheduleHideControls()
+            }
+            return
+        }
         if player.timeControlStatus == .playing {
             player.pause()
             showControls()
@@ -856,6 +1096,12 @@ struct PlayerView: View {
     private func seek(to seconds: Double) {
         guard duration > 0, seconds.isFinite else { return }
         let clamped = min(max(seconds, 0), duration)
+        if backend == .mpv {
+            mpvController?.seek(to: clamped)
+            currentTime = clamped
+            scrubValue = clamped
+            return
+        }
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
         currentTime = clamped
@@ -864,9 +1110,13 @@ struct PlayerView: View {
 
     private func setSpeed(_ value: Double) {
         speed = value
-        player.defaultRate = Float(value)
-        if player.timeControlStatus == .playing {
-            player.rate = Float(value)
+        if backend == .mpv {
+            mpvController?.setSpeed(value)
+        } else {
+            player.defaultRate = Float(value)
+            if player.timeControlStatus == .playing {
+                player.rate = Float(value)
+            }
         }
         showHUD(.text(icon: "speedometer", text: "倍速 \(speedLabel(value))"))
     }
@@ -1033,16 +1283,24 @@ struct PlayerView: View {
 
     private func handleLongPress(_ began: Bool) {
         if began {
-            guard isPlaying || player.timeControlStatus == .playing else { return }
+            guard isPlaying || (backend == .avplayer && player.timeControlStatus == .playing) else { return }
             boostActive = true
-            player.rate = 2.0
+            if backend == .mpv {
+                mpvController?.setSpeed(2.0)
+            } else {
+                player.rate = 2.0
+            }
             showHUD(.text(icon: "forward.fill", text: "2x 快进中"), autoHide: nil)
             return
         }
         guard boostActive else { return }
         boostActive = false
-        player.defaultRate = Float(speed)
-        player.rate = Float(speed)
+        if backend == .mpv {
+            mpvController?.setSpeed(speed)
+        } else {
+            player.defaultRate = Float(speed)
+            player.rate = Float(speed)
+        }
         showHUD(.text(icon: "speedometer", text: "恢复 \(speedLabel(speed))"), autoHide: 0.7)
     }
 
@@ -1136,6 +1394,11 @@ struct PlayerView: View {
 
     @MainActor
     private func cleanup() {
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        mpvController?.shutdown()
+        mpvController = nil
+        backend = .avplayer
         saveProgress(
             of: request,
             position: player.currentTime().seconds,

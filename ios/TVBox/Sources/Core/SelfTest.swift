@@ -541,6 +541,46 @@ enum SelfTest {
         verify("SourceChecker.summary", summary.contains("正常 1") && summary.contains("异常 1") && summary.contains("失败 1") && summary.contains("└ 子仓") && summary.contains("120ms"), summary)
         verify("SourceChecker.empty-summary", SourceChecker.summaryText(results: []).contains("尚未检查"))
 
+        // 16. 双内核决策（AVPlayer 主引擎 + libmpv 自动回退）与 libmpv 自检
+        do {
+            let cleanRaw = RawStreamProbe(container: "mp4", videoCodec: "hvc1")
+            let cleanProbe = MediaProbe(videoCodec: "hvc1", width: 3840, height: 2160, bitDepth: 10)
+            let autoAV = EnginePlanner.decide(raw: cleanRaw, probe: cleanProbe, forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.avplayer-first", autoAV.engine == .avplayer && autoAV.blockedMessage == nil && autoAV.reason == "avplayer", autoAV.reason)
+            var mkv = RawStreamProbe()
+            mkv.container = "mkv"
+            let autoMPV = EnginePlanner.decide(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.mkv-fallback", autoMPV.engine == .mpv && autoMPV.blockedMessage == nil && autoMPV.reason == "mkv", autoMPV.reason)
+            let noFallback = EnginePlanner.decide(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: false, mpvAvailable: true)
+            verify("EnginePlanner.no-fallback-blocked", noFallback.blockedMessage != nil && noFallback.engine == .avplayer)
+            let noMPV = EnginePlanner.decide(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: false)
+            verify("EnginePlanner.no-mpv-blocked", noMPV.blockedMessage != nil && noMPV.engine == .avplayer)
+            let forcedAV = EnginePlanner.decide(raw: mkv, probe: MediaProbe(), forced: .avplayer, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.forced-avplayer-blocked", forcedAV.blockedMessage != nil)
+            let forcedMPV = EnginePlanner.decide(raw: cleanRaw, probe: cleanProbe, forced: .mpv, autoFallback: false, mpvAvailable: true)
+            verify("EnginePlanner.forced-mpv", forcedMPV.engine == .mpv && forcedMPV.blockedMessage == nil)
+            var noArrays = RawStreamProbe()
+            noArrays.container = "mp4"
+            noArrays.videoCodec = "hev1"
+            noArrays.hevcArrays = 0
+            let hev1MPV = EnginePlanner.decide(raw: noArrays, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.hev1-no-arrays-mpv", hev1MPV.engine == .mpv && hev1MPV.reason == "hev1-no-arrays", hev1MPV.reason)
+            var dolbyRaw = RawStreamProbe()
+            dolbyRaw.container = "mp4"
+            dolbyRaw.videoCodec = "hvc1"
+            dolbyRaw.dolbyVision = true
+            dolbyRaw.problem = "dolby"
+            let dvMPV = EnginePlanner.decide(raw: dolbyRaw, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.dolby-mpv", dvMPV.engine == .mpv && dvMPV.reason == "dolby-vision", dvMPV.reason)
+            let hlsProbe = MediaProbe(videoCodec: "dvh1", width: 3840, height: 2160, transfer: "PQ", problem: "dolby")
+            let hlsMPV = EnginePlanner.decide(raw: RawStreamProbe(), probe: hlsProbe, forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.hls-probe-mpv", hlsMPV.engine == .mpv && hlsMPV.reason == "dolby-vision", hlsMPV.reason)
+        }
+        let mpvCheck = MPVProbe.selfCheck()
+        emit("SELFTEST mpv = \(mpvCheck.detail)")
+        verify("MPV.linked-and-init", MPVProbe.available && mpvCheck.ok, mpvCheck.detail)
+        verify("MPV.api-version", MPVProbe.apiVersion() >= 0x20000, "\(MPVProbe.apiVersion() >> 16).\(MPVProbe.apiVersion() & 0xFFFF)")
+
         return failed
     }
 }

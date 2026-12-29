@@ -39,6 +39,23 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate --spec ios/project.yml --project ios
 
+      - name: Cache Swift packages (MPVKit / libmpv)
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-spm
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project ios/TVBox.xcodeproj \
+            -scheme TVBox \
+            -clonedSourcePackagesDirPath build-spm
+
       - name: Compile check (iOS Simulator)
         run: |
           xcodebuild \
@@ -48,6 +65,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
             -derivedDataPath build-sim \
+            -clonedSourcePackagesDirPath build-spm \
             CODE_SIGNING_ALLOWED=NO \
             build
 
@@ -229,6 +247,8 @@ jobs:
           run_page detail 14 -tvbox-ui-probe=detail
           run_page player 22 -tvbox-ui-probe=player
           run_page player-land 22 -tvbox-ui-probe=player-land
+          # libmpv 内核播放页探针（GL 渲染 + probe.mp4）
+          run_page player-mpv 26 -tvbox-ui-probe=player-mpv
           run_page settings 12 -tvbox-ui-probe=settings
           run_page records 12 -tvbox-ui-probe=records
           run_page following 12 -tvbox-ui-probe=following
@@ -258,8 +278,8 @@ jobs:
             echo "--- playback.log (tail) ---"
             tail -c 5000 "$CONTAINER/Documents/TVBoxLogs/playback.log" 2>/dev/null || true
             echo "--- decode / playback diagnostics ---"
-            grep -aE "play start|box probe|box patch|probe:|hls probe|hls guard|resolve |item ready|item FAILED|probe blocked|stage:|itemErrorLog" \
-              "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -60 || true
+            grep -aE "play start|box probe|box patch|probe:|hls probe|hls guard|resolve |item ready|item FAILED|probe blocked|stage:|itemErrorLog|engine:|mpv:" \
+              "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -80 || true
             echo "--- box probe summary ---"
             grep -a "box probe:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -6 || true
             echo "--- orientation log ---"
@@ -283,6 +303,7 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -derivedDataPath build-device \
+            -clonedSourcePackagesDirPath build-spm \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
