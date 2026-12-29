@@ -8,6 +8,43 @@ enum SelfTest {
         ProcessInfo.processInfo.arguments.contains("-tvbox-selftest")
     }
 
+    /// 带 `-tvbox-ui-probe` 时在启动后直接盖上一个用假数据渲染的详情页，方便 CI 截图检查新版 UI。
+    static var showUIProbe: Bool {
+        ProcessInfo.processInfo.arguments.contains("-tvbox-ui-probe")
+    }
+
+    static let demoSite: Site? = Site(json: .object([
+        "key": .string("demo-pan"),
+        "name": .string("[网盘]多多免登录夸克"),
+        "type": .number(3),
+        "api": .string("xbpq://demo.json"),
+    ]))
+
+    static let demoDetail: VodDetail = {
+        let vod = Vod(id: "demo", name: "家在澳门", pic: "", remarks: "4K", typeName: "剧集", year: "2025")
+        var episodes: [Episode] = []
+        let names = [
+            "01 | 4K · 1.3G · MP4", "02~4K · 1.1G · MP4", "03~4K · 1.0G · MP4",
+            "04~4K · 996M · MP4", "05~4K · 1.2G · MP4", "06~4K · 1.1G · MP4",
+            "07~4K · 1.2G · MP4", "08~4K · 1.0G · MP4", "09~4K · 1.1G · MP4",
+            "10~4K · 1.2G · MP4", "11~4K · 1.3G · MP4",
+        ]
+        for (index, name) in names.enumerated() {
+            episodes.append(Episode(name: name, url: "http://example.com/demo/\(index + 1).mp4"))
+        }
+        return VodDetail(
+            vod: vod,
+            content: "故事围绕澳门一家百年茶楼展开，三代人在时代变迁中守护家业，也在亲情与理想之间做出选择。",
+            actor: "陈展鹏、黄翠如、李司棋",
+            director: "林志华",
+            area: "中国澳门",
+            year: "2025",
+            score: "8.6",
+            playFlags: ["[网盘]多多免登录夸克"],
+            playGroups: [episodes]
+        )
+    }()
+
     private static let tinySpider = [
         "from base.spider import Spider",
         "",

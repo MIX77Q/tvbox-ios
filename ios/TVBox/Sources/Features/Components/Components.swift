@@ -439,3 +439,31 @@ struct FloatingNavBar: View {
         .buttonStyle(.plain)
     }
 }
+
+// MARK: - 深色页面通用组件（详情页 / 播放器）
+
+/// 深色详情页、播放器选集共用的剧集方块（两行文字居中，暗色半透明底）。
+struct EpisodeTile: View {
+    let title: String
+    var highlighted: Bool = false
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(highlighted ? .white : Color.white.opacity(0.92))
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.78)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(highlighted ? Color.white.opacity(0.20) : Color.white.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(highlighted ? Palette.accent : Color.white.opacity(0.06), lineWidth: highlighted ? 1.4 : 0.8)
+            )
+    }
+}

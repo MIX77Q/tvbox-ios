@@ -55,7 +55,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
           mkdir -p sim-report/crash
-          xcrun simctl launch --console-pty "$UDID" com.example.tvbox -tvbox-selftest > sim-report/console.log 2>&1 &
+          xcrun simctl launch --console-pty "$UDID" com.example.tvbox -tvbox-selftest -tvbox-ui-probe > sim-report/console.log 2>&1 &
           LPID=$!
           sleep 15
           xcrun simctl io "$UDID" screenshot sim-report/shot1.png 2>/dev/null || true

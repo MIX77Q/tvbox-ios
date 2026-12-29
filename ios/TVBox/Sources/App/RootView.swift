@@ -55,6 +55,11 @@ struct RootView: View {
                 .environmentObject(store)
                 .environmentObject(settings)
         }
+        .overlay {
+            if SelfTest.showUIProbe, let site = SelfTest.demoSite {
+                DetailView(configID: UUID(), site: site, vodID: "demo", presetDetail: SelfTest.demoDetail)
+            }
+        }
         .task {
             if SelfTest.isRequested { await SelfTest.run() }
             await store.refreshActiveIfNeeded()

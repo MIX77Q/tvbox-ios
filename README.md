@@ -2,7 +2,47 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.2.1**，模拟器编译检查 + 模拟器启动自检 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.2.1，未签名，需 Sideloadly / AltStore 自签安装）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.3.0**，模拟器编译检查 + 启动自检 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.3.0，未签名，需 Sideloadly / AltStore 自签安装）
+
+## v1.3.0：详情页 / 播放页重做，4K 播放闪退处理
+
+### 1. 详情页（按参考截图重做，深色风格）
+
+- 背景：近黑底 + 顶部海报高斯模糊（渐隐到黑），进入页面自动切深色（`preferredColorScheme(.dark)`，状态栏变白）。
+- 顶部：左「返回」圆钮、右「换源」圆钮（半透明圆底 + 白色图标）。
+- 头部：左侧 3:4 圆角海报（112×158，描边 + 投影）；右侧依次为
+  - 绿色胶囊标签：`● 线路名/站点名 ↻`（多条线路时点按弹出线路菜单切换；截图里的「[网盘]多多免登录夸克」）
+  - 片名（25pt heavy，两行）
+  - 副标题：`共 N 集 · 备注 · 年份 · 地区`
+- 操作行：白色胶囊「▶ 立即播放 / 继续播放」（占满剩余宽度）+ 三个 54pt 圆形按钮：收藏（红心）、追剧（日历）、刷新。
+- 选集：`✦ 选集  共 N 集` + 倒序切换圆钮 + `全部选集 ›` 绿色胶囊；三列剧集方块 `EpisodeTile`（两行居中，14pt 圆角，暗色半透明底，当前集高亮描边）。
+- 其下为导演 / 主演 / 简介（4 行折叠 + 展开），全部深色排版。
+- 修复：倒序时点击剧集记录的集数下标错误（以前直接用了显示序号）。
+- 解析方式面板、追剧面板、「全部选集」面板统一深色。
+
+### 2. 播放页（全新自绘）
+
+- 视频层：`AVPlayerLayer`（`PlayerLayerView`，`resizeAspect`）替代原来的 `VideoPlayer`；自动配置 `AVAudioSession.playback`（静音键不再把视频变哑）。
+- 控制条（3.6 秒自动隐藏，点画面切换显示）：
+  - 顶部渐变：返回圆钮 + 片名 + 当前集名；
+  - 中间：播放/暂停大圆钮（缓冲中显示转圈）；
+  - 底部渐变：`当前时间 ─ 进度条(可拖动) ─ 总时长`；播放/暂停、**下一集**（`forward.end.fill`，没有下一集时置灰）、**倍速**（0.75x / 1.0x / 1.25x / 1.5x / 2.0x）、**选集**（三列 `EpisodeTile` 面板）、**横竖屏**切换（`requestGeometryUpdate`）。
+- 行为：KVO 观察 `AVPlayerItem.status` / `AVPlayer.timeControlStatus`，`AVPlayerItemDidPlayToEndTime` 自动播下一集、`FailedToPlayToEndTime` 与播放失败给出重试/关闭浮层；切集前保存上一集进度；退出/切集都会写入历史（位置 + 总时长）；隐藏状态栏与底部指示条。
+- 详情页通过 `PlayerQueue` 把「当前线路全部剧集 + 解析闭包」交给播放页，播放页内即可切集/连播（需要解析线路才能播的集，会提示回详情页选择解析方式）。
+
+### 3. 4K 播放闪退的处理
+
+没有真机日志，无法 100% 确认这次闪退的调用栈，但按最可能的两个来源都做了处理：
+
+1. **网页嗅探页解码 4K 视频把内存打爆（jetsam 杀进程）**：`WebPlayerView` 原来允许自动播放（`mediaTypesRequiringUserActionForPlayback = []`），嗅探用的 WKWebView 打开带 4K 视频的页面时会真的开始解码。现在改为 `[.all]`（禁止自动播放），并在注入脚本里发现 `<video>` 就记录地址后立即 `pause()`、设 `preload = 'none'`，不再在 WKWebView 里解码高码率视频。
+2. **播放器侧大文件缓冲**：`AVPlayerItem.preferredForwardBufferDuration = 8` 限制预缓冲；`automaticallyWaitsToMinimizeStalling = true`；播放层换成 `AVPlayerLayer`（不再走 AVKit `VideoPlayer` 的控制层）。
+
+若升级后播放 4K 仍闪退，请把 Crash 日志发来（设置 → 隐私与安全性 → 分析与改进 → 分析数据 → 找 `TVBox-*.ips`），按调用栈再定位。
+
+### 4. 启动自检增强
+
+- 启动参数 `-tvbox-ui-probe`：用内置假数据直接盖上一个详情页（`SelfTest.demoDetail`），CI 模拟器截图因此能看到新版详情页的实际渲染效果。
+- CI 冒烟步骤现在带 `-tvbox-selftest -tvbox-ui-probe`，产出 `simulator-smoke-report`（含新版详情页截图）。
 
 ## v1.2.1：修复「进入 App 即闪退」
 

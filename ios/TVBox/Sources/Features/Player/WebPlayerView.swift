@@ -74,7 +74,8 @@ struct SniffWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
+        // 不让页面自动播放音视频：嗅探只需要拿到地址，页面里一旦自动解码 4K 视频会吃光内存导致 App 被系统杀进程（闪退）
+        configuration.mediaTypesRequiringUserActionForPlayback = [.all]
         let script = WKUserScript(source: SniffWebView.hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         configuration.userContentController.addUserScript(script)
 
@@ -130,6 +131,26 @@ struct SniffWebView: UIViewRepresentable {
         document.addEventListener('DOMContentLoaded', function(){
           mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
         });
+      } catch(e) {}
+      // 记录地址后立刻暂停页面里的视频，避免 WKWebView 解码高码率/4K 视频把内存撑爆
+      try {
+        var paused = new WeakSet();
+        setInterval(function(){
+          try {
+            var vs = document.querySelectorAll('video');
+            for (var i = 0; i < vs.length; i++) {
+              var v = vs[i];
+              push(v.currentSrc || v.src);
+              var sources = v.querySelectorAll('source');
+              for (var j = 0; j < sources.length; j++) { push(sources[j].src); }
+              if (!v.paused) { try { v.pause(); } catch(e) {} }
+              if (!paused.has(v)) {
+                paused.add(v);
+                try { v.preload = 'none'; } catch(e) {}
+              }
+            }
+          } catch(e) {}
+        }, 500);
       } catch(e) {}
     })();
     """#
