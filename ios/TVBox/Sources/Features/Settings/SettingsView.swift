@@ -6,6 +6,7 @@ enum SettingsRoute: Hashable {
     case playback
     case preference
     case data
+    case diagnostics
     case about
 }
 
@@ -102,6 +103,7 @@ struct SettingsView: View {
             SettingEntry(id: "preference", icon: "slider.horizontal.3", tint: .teal, title: "偏好设置", subtitle: "默认启动页", target: .route(.preference)),
             SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", target: .route(.data)),
             SettingEntry(id: "cache", icon: "trash.fill", tint: .gray, title: "清除缓存", subtitle: "清理图片与网络请求缓存", target: .action("cache")),
+            SettingEntry(id: "diagnostics", icon: "stethoscope", tint: .red, title: "诊断日志", subtitle: "解码器探测、播放与崩溃日志", target: .route(.diagnostics)),
             SettingEntry(id: "about", icon: "info.circle.fill", tint: .indigo, title: "关于", subtitle: "版本与说明", target: .route(.about)),
         ]
     }
@@ -165,6 +167,7 @@ struct SettingsView: View {
                 case .playback: PlaybackSettingsView()
                 case .preference: PreferenceSettingsView()
                 case .data: DataSettingsView()
+                case .diagnostics: DiagnosticsSettingsView()
                 case .about: AboutSettingsView()
                 }
             }
@@ -868,5 +871,58 @@ private struct AboutSettingsView: View {
             InfoCard(text: "界面参考 AVBox（Material 3 / COUI 风格）的布局与交互重做：首页 Hero 推荐、记录（历史与收藏）、追剧、设置四大页签，以及底部悬浮导航与搜索。")
             InfoCard(text: "本 App 不内置任何影视内容，所有片源均来自你自行添加的配置地址；解析、嗅探与脚本执行能力与通用浏览器 / 运行时类似，请仅用于你有权访问的内容，并遵守所在地法律法规。")
         }
+    }
+}
+
+// MARK: - 诊断日志
+
+private struct DiagnosticsSettingsView: View {
+    @State private var report = ""
+
+    var body: some View {
+        SettingsPage("诊断日志") {
+            GroupLabel(text: "说明")
+            InfoCard(text: "记录每次播放前的解码器探测结果（视频编码 / 分辨率 / 位深 / HDR / 音频编码）、AVPlayer 状态与错误日志，以及崩溃时的信号、阶段与调用栈。日志存放在 Documents/TVBoxLogs，也能在「文件」App → 我的 iPhone → TVBox → TVBoxLogs 里找到。播放某个视频闪退或报错时，把这里的日志分享出来即可定位。")
+
+            GroupLabel(text: "最近日志（含最近一次崩溃）")
+            VStack(alignment: .leading, spacing: 12) {
+                ShareLink(item: report) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up")
+                        Text("分享诊断日志")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Capsule().fill(Palette.accent))
+                }
+                .buttonStyle(.plain)
+
+                Text(report)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Palette.secondary)
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(14)
+            .cardStyle(radius: 18)
+
+            GroupLabel(text: "操作")
+            Button {
+                Diag.log("---- manual marker ----")
+                report = Diag.reportText()
+            } label: {
+                Text("刷新日志")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Palette.accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
+            }
+            .buttonStyle(.plain)
+        }
+        .onAppear { report = Diag.reportText() }
     }
 }

@@ -56,14 +56,42 @@ struct RootView: View {
                 .environmentObject(settings)
         }
         .overlay {
-            if SelfTest.showUIProbe, let site = SelfTest.demoSite {
-                DetailView(configID: UUID(), site: site, vodID: "demo", presetDetail: SelfTest.demoDetail)
-            }
+            probeOverlay
         }
         .task {
             if SelfTest.isRequested { await SelfTest.run() }
+            if SelfTest.probePage == "records" || SelfTest.probePage == "following" {
+                store.seedProbeDataIfNeeded()
+            }
             await store.refreshActiveIfNeeded()
             applyStartTabIfNeeded()
+        }
+    }
+
+    /// UI 自检盖层：`-tvbox-ui-probe=<page>` 用假数据渲染对应页面，供 CI 截图检查。
+    @ViewBuilder
+    private var probeOverlay: some View {
+        if let page = SelfTest.probePage {
+            switch page {
+            case "detail":
+                if let site = SelfTest.demoSite {
+                    DetailView(configID: UUID(), site: site, vodID: "demo", presetDetail: SelfTest.demoDetail)
+                }
+            case "player":
+                PlayerView(request: SelfTest.demoPlayRequest)
+            case "settings":
+                SettingsView()
+            case "records":
+                RecordsView()
+            case "following":
+                FollowingView()
+            case "search":
+                SearchView(initialQuery: "庆余年")
+            case "live":
+                LiveView()
+            default:
+                EmptyView()
+            }
         }
     }
 

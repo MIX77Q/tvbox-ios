@@ -67,6 +67,7 @@ struct PlayerView: View {
     @State private var timeObserver: Any?
     @State private var statusObservation: NSKeyValueObservation?
     @State private var timeControlObservation: NSKeyValueObservation?
+    @State private var playToken = UUID()
 
     init(request: PlayRequest, queue: PlayerQueue? = nil) {
         self.queue = queue
@@ -420,6 +421,35 @@ struct PlayerView: View {
         duration = 0
         scrubValue = 0
         isScrubbing = false
+        playToken = UUID()
+        let token = playToken
+        Diag.stage("probe")
+        Diag.log("play start: \(Diag.shortURL(req.url)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed)")
+
+        // HLS 先不探测（分片清单探测没意义），直接交给 AVPlayer
+        if MediaInspector.isHLS(url) {
+            startItem(req, url: url, resumeFrom: resumeFrom)
+            return
+        }
+
+        // 解码器层面探测：读容器轨信息，判定已知不可播的编码组合，同时写入诊断日志
+        Task { @MainActor in
+            let probe = await MediaInspector.inspect(url: url, headers: req.headers)
+            guard token == playToken else { return }
+            Diag.log("probe: \(probe.summary) problem=\(probe.problem ?? "none")")
+            if let problem = probe.problem {
+                loading = false
+                Diag.stage("probe-blocked")
+                Diag.log("probe blocked playback: \(problem)")
+                errorText = problem + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
+                return
+            }
+            startItem(req, url: url, resumeFrom: resumeFrom)
+        }
+    }
+
+    @MainActor
+    private func startItem(_ req: PlayRequest, url: URL, resumeFrom: Double?) {
         statusObservation?.invalidate()
         statusObservation = nil
 
@@ -444,13 +474,29 @@ struct PlayerView: View {
         player.automaticallyWaitsToMinimizeStalling = true
         player.replaceCurrentItem(with: item)
         player.defaultRate = Float(speed)
+        Diag.stage("starting")
         player.play()
         scheduleHideControls()
+    }
+
+    private func logErrorLogs() {
+        if let events = player.currentItem?.errorLog()?.events, !events.isEmpty {
+            for event in events.prefix(6) {
+                Diag.log("itemErrorLog status=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "") uri=\(Diag.shortURL(event.uri ?? ""))")
+            }
+        }
+        if let events = player.errorLog()?.events, !events.isEmpty {
+            for event in events.prefix(4) {
+                Diag.log("playerErrorLog status=\(event.errorStatusCode) domain=\(event.errorDomain) comment=\(event.errorComment ?? "")")
+            }
+        }
     }
 
     private func handleItemStatus(_ status: AVPlayerItem.Status, itemDuration: Double, error: String?, resumeFrom: Double?) {
         switch status {
         case .readyToPlay:
+            Diag.stage("ready")
+            Diag.log("item ready dur=\(String(format: "%.1f", itemDuration.isFinite ? itemDuration : 0))")
             if itemDuration.isFinite, itemDuration > 0 { duration = itemDuration }
             if let resume = resumeFrom, resume > 5, itemDuration.isFinite, resume < itemDuration - 10 {
                 let target = CMTime(seconds: resume, preferredTimescale: 600)
@@ -464,6 +510,9 @@ struct PlayerView: View {
         case .failed:
             loading = false
             errorText = error ?? "播放失败（格式不支持或地址已失效）"
+            Diag.stage("failed")
+            Diag.log("item FAILED: \(error ?? "unknown")")
+            logErrorLogs()
         case .unknown:
             break
         @unknown default:
@@ -596,6 +645,8 @@ struct PlayerView: View {
 
     private func scheduleHideControls() {
         hideTask?.cancel()
+        // UI 自检模式：保持控制条可见，方便截图检查
+        guard SelfTest.probePage != "player" else { return }
         guard isPlaying, errorText == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_600_000_000)
@@ -638,6 +689,9 @@ struct PlayerView: View {
             position: player.currentTime().seconds,
             duration: player.currentItem?.duration.seconds ?? 0
         )
+        playToken = UUID()
+        Diag.stage("idle")
+        Diag.log("play end: position=\(String(format: "%.0f", player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0))")
         hideTask?.cancel()
         hideTask = nil
         statusObservation?.invalidate()

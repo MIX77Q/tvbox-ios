@@ -30,7 +30,6 @@ struct HomeView: View {
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12),
     ]
-    private let heroTimer = Timer.publish(every: 4.5, on: .main, in: .common).autoconnect()
 
     // MARK: - 派生状态
 
@@ -51,6 +50,9 @@ struct HomeView: View {
     }
 
     private var taskKey: String { "\(configSignature)|\(reloadTick)" }
+
+    /// Hero 轮播的循环任务标识：剧集数量/首条变化时重启轮播
+    private var heroLoopKey: String { "\(heroItems.count)|\(heroItems.first?.id ?? "")" }
 
     private var hero: Vod? {
         guard !heroItems.isEmpty else { return nil }
@@ -84,10 +86,16 @@ struct HomeView: View {
             .sheet(isPresented: $showSourceSheet) { sourceSheet }
             .sheet(isPresented: $showSiteSheet) { siteSheet }
             .task(id: taskKey) { await prepareAndLoad() }
-            .onReceive(heroTimer) { _ in
+            .task(id: heroLoopKey) {
                 guard heroItems.count > 1 else { return }
-                withAnimation(.easeInOut(duration: 0.6)) {
-                    heroIndex = (heroIndex + 1) % heroItems.count
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 4_500_000_000)
+                    if Task.isCancelled { return }
+                    await MainActor.run {
+                        withAnimation(.easeInOut(duration: 0.6)) {
+                            heroIndex = (heroIndex + 1) % max(heroItems.count, 1)
+                        }
+                    }
                 }
             }
         }

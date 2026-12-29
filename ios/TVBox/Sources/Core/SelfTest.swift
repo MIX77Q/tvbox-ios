@@ -1,17 +1,27 @@
 import Foundation
+import AVFoundation
 
 /// 启动自检：只有带 `-tvbox-selftest` 启动参数时才运行（正常启动完全不受影响）。
-/// 作用是把「内嵌 Python 运行时」这条平时很难在 CI 里触发的路径真正跑一遍，
-/// 并把关键信息打到标准输出，供 CI 的模拟器冒烟步骤捕获。
+/// - 跑一遍内嵌 Python 运行时（home / category / detail / play）
+/// - 跑一遍纯逻辑断言（解析器、URL 工具、XBPQ DSL、LiveParser、解码器探测判定、日志脱敏等）
+/// - `-tvbox-ui-probe=<page>` 时用假数据盖上对应页面，供 CI 截图检查 UI
 enum SelfTest {
     static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-tvbox-selftest")
     }
 
-    /// 带 `-tvbox-ui-probe` 时在启动后直接盖上一个用假数据渲染的详情页，方便 CI 截图检查新版 UI。
-    static var showUIProbe: Bool {
-        ProcessInfo.processInfo.arguments.contains("-tvbox-ui-probe")
+    /// `-tvbox-ui-probe=<page>`（detail / player / settings / records / following / search / live）；旧参数 `-tvbox-ui-probe` 等价 detail。
+    static var probePage: String? {
+        let args = ProcessInfo.processInfo.arguments
+        if let raw = args.first(where: { $0.hasPrefix("-tvbox-ui-probe=") }) {
+            return String(raw.dropFirst("-tvbox-ui-probe=".count))
+        }
+        return args.contains("-tvbox-ui-probe") ? "detail" : nil
     }
+
+    static var showUIProbe: Bool { probePage != nil }
+
+    // MARK: - 预览/自检用假数据
 
     static let demoSite: Site? = Site(json: .object([
         "key": .string("demo-pan"),
@@ -45,6 +55,38 @@ enum SelfTest {
         )
     }()
 
+    /// 播放页自检用的请求：优先用 CI 放进 bundle 的 probe.mp4，没有则用一个必然失败的地址（展示错误浮层）。
+    static var demoPlayRequest: PlayRequest {
+        let url = Bundle.main.url(forResource: "probe", withExtension: "mp4")?.absoluteString
+            ?? "http://127.0.0.1:9/probe.mp4"
+        return PlayRequest(
+            url: url,
+            title: "家在澳门",
+            episodeName: "第 1 集 · 4K",
+            configID: UUID(),
+            siteKey: "demo",
+            siteName: "[网盘]多多免登录夸克",
+            vodID: "demo",
+            vodName: "家在澳门",
+            pic: "",
+            sourceIndex: 0,
+            episodeIndex: 0,
+            saveHistory: false
+        )
+    }
+
+    // MARK: - 输出
+
+    private static func emit(_ line: String) {
+        print(line)
+        fflush(stdout)
+    }
+
+    private static func encode(_ value: JSONValue) -> String {
+        guard let data = try? JSONEncoder().encode(value) else { return "<encode failed>" }
+        return String(data: data, encoding: .utf8) ?? "<not utf8>"
+    }
+
     private static let tinySpider = [
         "from base.spider import Spider",
         "",
@@ -71,19 +113,12 @@ enum SelfTest {
         "        return {'parse': 1, 'url': id}",
     ].joined(separator: "\n")
 
-    private static func emit(_ line: String) {
-        print(line)
-        fflush(stdout)
-    }
-
-    private static func encode(_ value: JSONValue) -> String {
-        guard let data = try? JSONEncoder().encode(value) else { return "<encode failed>" }
-        return String(data: data, encoding: .utf8) ?? "<not utf8>"
-    }
+    // MARK: - 入口
 
     static func run() async {
         PyRuntime.verboseLogging = true
         emit("SELFTEST begin")
+
         let fm = FileManager.default
         let res = Bundle.main.resourceURL?.path ?? ""
         emit("SELFTEST bundle=\(res)")
@@ -124,9 +159,180 @@ enum SelfTest {
             }
         }
         emit("SELFTEST python version = \(String(cString: tvbox_py_version()))")
-
-        // 2) JS 引擎（不使用网络，只验证脚本打包与上下文执行）
         emit("SELFTEST pythonSummary = \(pythonOK ? "ok" : "failed")")
+
+        // 2) 纯逻辑断言
+        let logicFailed = runLogicChecks()
+        emit("SELFTEST logicSummary = \(logicFailed == 0 ? "ok" : "failed(\(logicFailed))")")
+
+        // 3) 诊断日志自检
+        Diag.log("selftest: probe=\(probePage ?? "-") logicFailed=\(logicFailed) python=\(pythonOK)")
+        emit("SELFTEST diag log bytes = \(Diag.totalBytes)")
+
         emit("SELFTEST end")
+    }
+
+    // MARK: - 逻辑断言
+
+    private static func check(_ name: String, _ condition: Bool, _ detail: String = "") -> Bool {
+        emit("CHECK \(condition ? "PASS" : "FAIL") \(name)\(detail.isEmpty ? "" : " :: \(detail)")")
+        return condition
+    }
+
+    private static func runLogicChecks() -> Int {
+        var failed = 0
+        func verify(_ name: String, _ condition: Bool, _ detail: String = "") {
+            if !check(name, condition, detail) { failed += 1 }
+        }
+
+        // 1. JSONSanitizer：注释 + 尾随逗号
+        do {
+            let raw = "{\n  // 注释\n  \"a\": 1,\n  \"b\": [1, 2,],\n  /* 块注释 */ \"c\": \"x // not comment\",\n}"
+            let cleaned = JSONSanitizer.clean(raw)
+            if let data = cleaned.data(using: .utf8), let value = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                verify("sanitizer.comment+trailing-comma", value["a"]?.intValue == 1 && value["b"]?.arrayValue?.count == 2 && value["c"]?.stringValue == "x // not comment", String(cleaned.prefix(80)))
+            } else {
+                verify("sanitizer.comment+trailing-comma", false, "cleaned=\(cleaned.prefix(120))")
+            }
+        }
+
+        // 2. JSONValue 访问器
+        do {
+            let json = "{\"s\":\"12\",\"n\":3.5,\"b\":true,\"arr\":[1,\"x\"],\"o\":{\"k\":null}}"
+            if let data = json.data(using: .utf8), let value = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                verify("JSONValue.stringValue", value["s"]?.stringValue == "12")
+                verify("JSONValue.intValue", value["s"]?.intValue == 12 && value["n"]?.intValue == 3)
+                verify("JSONValue.boolValue", value["b"]?.boolValue == true && value["o"]?.boolValue == nil)
+                verify("JSONValue.arrayValue", value["arr"]?.arrayValue?.count == 2)
+                verify("JSONValue.objectValue", value["o"]?.objectValue?["k"]?.isNull == true)
+                verify("JSONValue.missing-key", value["nonexistent"] == nil)
+                if let encoded = try? JSONEncoder().encode(value),
+                   let decoded = try? JSONDecoder().decode(JSONValue.self, from: encoded) {
+                    verify("JSONValue.encode-roundtrip", decoded["s"]?.stringValue == "12" && decoded["arr"]?.arrayValue?.count == 2)
+                } else {
+                    verify("JSONValue.encode-roundtrip", false, "encode/decode failed")
+                }
+            } else {
+                verify("JSONValue.accessors", false, "decode failed")
+            }
+        }
+
+        // 3. 播放列表解析
+        do {
+            let parsed = PlayListParser.parsePlayURLs(
+                flags: "线路A$$$线路B",
+                urls: "第1集$http://a/1.m3u8#第2集$http://a/2.m3u8$$$http://b/only.mp4"
+            )
+            verify("PlayListParser.flag-count", parsed.flags.count == 2 && parsed.groups.count == 2)
+            verify("PlayListParser.flag-names", parsed.flags.first == "线路A" && parsed.flags.last == "线路B")
+            verify("PlayListParser.episode-count", parsed.groups.first?.count == 2 && parsed.groups.last?.count == 1)
+            verify("PlayListParser.episode-url", parsed.groups.first?.first?.url == "http://a/1.m3u8" && parsed.groups.first?.first?.name == "第1集")
+            verify("PlayListParser.no-dollar-naming", parsed.groups.last?.first?.name == "第1集")
+            let empty = PlayListParser.parsePlayURLs(flags: nil, urls: nil)
+            verify("PlayListParser.empty", empty.flags.isEmpty && empty.groups.isEmpty)
+            let fallback = PlayListParser.parsePlayURLs(flags: "", urls: "http://c/1.mp4")
+            verify("PlayListParser.default-flag", fallback.flags.first == "线路1")
+        }
+
+        // 4. 直链判定
+        verify("PlayURL.m3u8", PlayURL.isDirect("https://a.com/x/index.m3u8"))
+        verify("PlayURL.mp4-with-query", PlayURL.isDirect("https://a.com/x.mp4?token=abc"))
+        verify("PlayURL.page-not-direct", !PlayURL.isDirect("https://a.com/play?id=1"))
+        verify("PlayURL.ftp-not-direct", !PlayURL.isDirect("ftp://a.com/x.mp4"))
+        verify("PlayURL.m3u8-in-query", PlayURL.isDirect("https://a.com/play?url=https://b/x.m3u8"))
+
+        // 5. 相对地址补全
+        let base = URL(string: "https://example.com/cfg/tv.json")!
+        verify("resolve.relative-dot", resolveURLString("./js/a.js", base: base) == "https://example.com/cfg/js/a.js", resolveURLString("./js/a.js", base: base))
+        verify("resolve.protocol-relative", resolveURLString("//cdn.example.com/a.js", base: base) == "https://cdn.example.com/a.js")
+        verify("resolve.absolute-unchanged", resolveURLString("https://other.com/a.js", base: base) == "https://other.com/a.js")
+        verify("normalizeExt.inline-json-kept", normalizeExtString("{\"a\":1}", base: base) == "{\"a\":1}")
+        verify("normalizeExt.relative", normalizeExtString("./py/x.py", base: base) == "https://example.com/cfg/py/x.py")
+        verify("normalizeExt.nil", normalizeExtString(nil, base: base) == nil && normalizeExtString("  ", base: base) == nil)
+
+        // 6. HTML 文本清理
+        verify("HTMLUtils.strip", HTMLUtils.strip("<p>Hello&nbsp;<b>World</b> &amp; more</p>") == "Hello World & more", HTMLUtils.strip("<p>Hello&nbsp;<b>World</b> &amp; more</p>"))
+
+        // 7. 通用小工具
+        verify("playerTimeText.0", playerTimeText(0) == "0:00")
+        verify("playerTimeText.65", playerTimeText(65) == "1:05")
+        verify("playerTimeText.3725", playerTimeText(3725) == "1:02:05")
+        verify("playerTimeText.nan", playerTimeText(.nan) == "0:00")
+        verify("progressPercent.50", progressPercent(position: 50, duration: 100) == 50)
+        verify("progressPercent.zero-duration", progressPercent(position: 50, duration: 0) == 0)
+        verify("ratingOf.score", ratingOf("8.6") == "8.6" && ratingOf("9") == "9")
+        verify("ratingOf.non-score", ratingOf("HD中字") == nil && ratingOf("更新至3集") == nil)
+
+        // 8. 直播源解析
+        do {
+            let m3u = "#EXTM3U\n#EXTINF:-1 tvg-logo=\"http://l/1.png\" group-title=\"央视\",CCTV-1\nhttp://tv/1.m3u8\n#EXTINF:-1 group-title=\"卫视\",浙江卫视\nhttp://tv/2.m3u8\n"
+            let channels = LiveParser.parse(m3u)
+            verify("LiveParser.m3u-count", channels.count == 2, "\(channels.count)")
+            verify("LiveParser.m3u-fields", channels.first?.name == "CCTV-1" && channels.first?.group == "央视" && channels.first?.logo == "http://l/1.png" && channels.last?.group == "卫视")
+            let txt = "央视,#genre#\nCCTV-1,http://tv/1.m3u8\nCCTV-2,http://tv/2.m3u8\n"
+            let txtChannels = LiveParser.parse(txt)
+            verify("LiveParser.txt", txtChannels.count == 2 && txtChannels.first?.group == "央视" && txtChannels.first?.name == "CCTV-1")
+        }
+
+        // 9. 站点类型分类 + 配置解析
+        do {
+            let json = """
+            {"sites":[
+              {"key":"c1","name":"采集站","type":1,"api":"http://example.com/api.php/provide/vod/"},
+              {"key":"j1","name":"JS站","type":3,"api":"./js/x.js"},
+              {"key":"p1","name":"Py站","type":3,"api":"./py/x.py"},
+              {"key":"x1","name":"XBPQ站","type":3,"api":"csp_XBPQ","ext":"./rule.json"},
+              {"key":"b1","name":"Java站","type":3,"api":"csp_Bili"},
+              {"key":"g1","name":"分组"}
+            ],"lives":[{"name":"央视","url":"http://example.com/tv.m3u8"}],"parses":[{"name":"解析A","type":1,"url":"https://p.example.com/?url="}],"flags":["youku","qq"]}
+            """
+            if let config = TVBoxConfig(raw: json, sourceURL: base) {
+                let stats = config.stats
+                verify("config.stats", stats.total == 6 && stats.cms == 1 && stats.js == 1 && stats.py == 1 && stats.xbpq == 1 && stats.unsupported == 2 && stats.playable == 4, "total=\(stats.total) playable=\(stats.playable) unsupported=\(stats.unsupported)")
+                verify("config.kinds", config.sites.first { $0.key == "c1" }?.kind == .cms && config.sites.first { $0.key == "j1" }?.kind == .js && config.sites.first { $0.key == "p1" }?.kind == .py && config.sites.first { $0.key == "x1" }?.kind == .xbpq)
+                verify("config.unsupported-reason", config.sites.first { $0.key == "b1" }?.unsupportedReason?.contains("csp_Bili") == true)
+                verify("config.lives+parses+flags", config.lives.count == 1 && config.parses.count == 1 && config.parses.first?.type == 1 && config.flags == ["youku", "qq"])
+                if let jsSite = config.sites.first(where: { $0.key == "j1" }) {
+                    let ctx = EngineContext(site: jsSite, config: config, configURL: base)
+                    verify("EngineContext.resolvedAPI", ctx.resolvedAPI == "https://example.com/cfg/js/x.js", ctx.resolvedAPI)
+                }
+                if let xbpqSite = config.sites.first(where: { $0.key == "x1" }) {
+                    let ctx = EngineContext(site: xbpqSite, config: config, configURL: base)
+                    verify("EngineContext.resolvedExt", ctx.resolvedExt == "https://example.com/cfg/rule.json", ctx.resolvedExt ?? "nil")
+                }
+            } else {
+                verify("config.parse", false, "TVBoxConfig(raw:) returned nil")
+            }
+            verify("config.invalid", TVBoxConfig(raw: "not json", sourceURL: base) == nil)
+        }
+
+        // 10. XBPQ DSL
+        do {
+            let title = XBPDsl.evalField("title=\"&&\"", content: "<a title=\"家在澳门\" href=\"/v/1\">", page: nil)
+            verify("XBPDsl.evalField-attr", title == "家在澳门", title)
+            let text = XBPDsl.evalField(">&&<", content: "<span>第1集</span>", page: nil)
+            verify("XBPDsl.evalField-text", text == "第1集", text)
+            verify("XBPDsl.md5Hex", XBPDsl.md5Hex("abc") == "900150983cd24fb0d6963f7d28e17f72", XBPDsl.md5Hex("abc"))
+            verify("XBPDsl.base64Decode", XBPDsl.base64Decode("aGVsbG8=") == "hello", XBPDsl.base64Decode("aGVsbG8="))
+            verify("XBPDsl.splitTop", XBPDsl.splitTop("a+b+c", separators: ["+"]) == ["a", "b", "c"])
+            let items = XBPDsl.subExtractAll("<li><a href=\"/1\">A</a></li><li><a href=\"/2\">B</a></li>", rule: "<li&&</li>")
+            verify("XBPDsl.subExtractAll", items.count == 2, "count=\(items.count)")
+        }
+
+        // 11. 解码器探测判定
+        verify("MediaInspector.fourCC", MediaInspector.fourCC(0x68766331) == "hvc1" && MediaInspector.fourCC(0x61763031) == "av01")
+        verify("MediaProbe.evaluate.hev1", MediaInspector.evaluate(MediaProbe(videoCodec: "hev1", width: 3840, height: 2160, bitDepth: 10)) != nil)
+        verify("MediaProbe.evaluate.av01", MediaInspector.evaluate(MediaProbe(videoCodec: "av01", width: 1920, height: 1080)) != nil)
+        verify("MediaProbe.evaluate.h264", MediaInspector.evaluate(MediaProbe(videoCodec: "avc1", width: 1920, height: 1080, bitDepth: 8)) == nil)
+        verify("MediaProbe.evaluate.hvc1-sdr", MediaInspector.evaluate(MediaProbe(videoCodec: "hvc1", width: 3840, height: 2160, bitDepth: 10)) == nil)
+        verify("MediaInspector.isHLS", MediaInspector.isHLS(URL(string: "https://a.com/x/index.m3u8?t=1")!) && !MediaInspector.isHLS(URL(string: "https://a.com/x.mp4")!))
+
+        // 12. 诊断日志脱敏
+        do {
+            let short = Diag.shortURL("https://a.com/x/y.mp4?token=secret123&sig=abc")
+            verify("Diag.shortURL.redact", short.contains("https://a.com/x/y.mp4") && short.contains("?<") && !short.contains("secret123"), short)
+        }
+
+        return failed
     }
 }

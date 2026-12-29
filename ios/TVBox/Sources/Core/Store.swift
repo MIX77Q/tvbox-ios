@@ -108,7 +108,13 @@ final class AppStore: ObservableObject {
                     configs[entry.id] = TVBoxConfig(raw: raw, sourceURL: url)
                 }
             }
-        } else if !fileExists {
+        } else {
+            // 没有存档，或存档损坏 / 来自不兼容的旧版本：把旧文件备份后重置为预置配置源
+            if fileExists {
+                let backup = storeURL.deletingLastPathComponent().appendingPathComponent("state.json.bak")
+                try? FileManager.default.removeItem(at: backup)
+                try? FileManager.default.copyItem(at: storeURL, to: backup)
+            }
             entries = AppStore.defaultSources.map { ConfigEntry(url: $0.url, name: $0.name) }
             activeID = entries.first?.id
             save()
@@ -321,5 +327,65 @@ final class AppStore: ObservableObject {
     func clearFollows() {
         follows.removeAll()
         save()
+    }
+
+    // MARK: - 仅用于启动 UI 自检的演示数据（正常流程不会调用）
+
+    func seedProbeDataIfNeeded() {
+        guard history.isEmpty, favorites.isEmpty, follows.isEmpty else { return }
+        let configID = activeID ?? UUID()
+        let siteKey = activeConfig?.sites.first?.key ?? "demo"
+        let siteName = activeConfig?.sites.first?.name ?? "演示站点"
+        let demos: [(name: String, episode: String, position: Double, duration: Double)] = [
+            ("家在澳门", "第 3 集", 1320, 2700),
+            ("长安十二时辰", "第 12 集", 2400, 3900),
+        ]
+        for (index, demo) in demos.enumerated() {
+            let vodID = "probe-\(index)"
+            let record = HistoryItem(
+                id: favoriteID(configID: configID, siteKey: siteKey, vodID: vodID),
+                configID: configID,
+                siteKey: siteKey,
+                siteName: siteName,
+                vodID: vodID,
+                name: demo.name,
+                pic: "",
+                episodeName: demo.episode,
+                sourceIndex: 0,
+                episodeIndex: 2,
+                url: "",
+                position: demo.position,
+                duration: demo.duration,
+                date: Date().addingTimeInterval(Double(-index) * 3600)
+            )
+            history.append(record)
+        }
+        for (index, name) in ["家在澳门", "长安十二时辰", "误杀 3"].enumerated() {
+            let vodID = "fav-\(index)"
+            favorites.append(FavoriteItem(
+                id: favoriteID(configID: configID, siteKey: siteKey, vodID: vodID),
+                configID: configID,
+                siteKey: siteKey,
+                vodID: vodID,
+                name: name,
+                pic: "",
+                remarks: "4K",
+                date: Date()
+            ))
+        }
+        if let site = Site(json: .object([
+            "key": .string(siteKey),
+            "name": .string(siteName),
+            "type": .number(1),
+            "api": .string("http://example.com/api.php/provide/vod/"),
+        ])) {
+            saveFollow(
+                configID: configID,
+                site: site,
+                vod: Vod(id: "probe-0", name: "家在澳门", pic: "", remarks: "更新至 11 集", typeName: "剧集", year: "2025"),
+                days: [1, 4],
+                hour: 21
+            )
+        }
     }
 }

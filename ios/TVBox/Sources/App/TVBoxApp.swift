@@ -5,6 +5,13 @@ struct TVBoxApp: App {
     @StateObject private var store = AppStore.shared
     @StateObject private var settings = AppSettings.shared
 
+    init() {
+        // 诊断：先归档上次崩溃现场，再安装本次的信号处理器并记一行启动信息
+        Diag.handlePendingCrashIfNeeded()
+        Diag.installCrashHandler()
+        Diag.logLaunchInfo()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
