@@ -227,22 +227,27 @@ jobs:
             else
               echo "PAGE $page: EXITED before ${wait_s}s (crashed?)"
             fi
-            for attempt in 1 2 3 4 5 6 7 8; do
+            for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
               xcrun simctl io "$UDID" screenshot "sim-report/shots/$page.png" 2>/dev/null || true
               if shot_ready "sim-report/shots/$page.png"; then
                 echo "PAGE $page: screenshot ok (attempt $attempt, $stats)"
                 break
               fi
               echo "PAGE $page: app not visible yet (attempt $attempt, $stats)"
-              sleep 3
+              sleep 4
             done
             xcrun simctl terminate "$UDID" com.example.tvbox >/dev/null 2>&1 || true
             kill "$lpid" 2>/dev/null || true
             sleep 1
           }
 
+          # 预热模拟器：冷启动后第一次启动 App 可能要几十秒（SpringBoard / 系统缓存），先空跑一次再跑首页自检
+          xcrun simctl launch "$UDID" com.example.tvbox >/dev/null 2>&1 || true
+          sleep 30
+          xcrun simctl terminate "$UDID" com.example.tvbox >/dev/null 2>&1 || true
+          sleep 2
           # 首页：完整自检（内嵌 Python + 逻辑断言）
-          run_page home 20 -tvbox-selftest
+          run_page home 30 -tvbox-selftest
           # 各页面 UI 探针（假数据）
           run_page detail 14 -tvbox-ui-probe=detail
           run_page player 22 -tvbox-ui-probe=player
@@ -337,4 +342,12 @@ jobs:
             grep -a "CHECK FAIL" "$LOG" | sed -E 's/^[0-9T:.Z-]+ //'
             exit 1
           fi
-          echo "all assertions passed: $(grep -ac 'CHECK PASS' "$LOG")"
+          passes=$(grep -ac "CHECK PASS" "$LOG" || true)
+          if [ "${passes:-0}" -eq 0 ]; then
+            echo "no assertions executed: SELFTEST did not run or console log missing"
+            tail -40 "$LOG" || true
+            exit 1
+          fi
+          grep -a "SELFTEST logicSummary = ok" "$LOG" >/dev/null || { echo "SELFTEST logicSummary not ok"; exit 1; }
+          grep -a "SELFTEST pythonSummary = ok" "$LOG" >/dev/null || { echo "SELFTEST pythonSummary not ok"; exit 1; }
+          echo "all assertions passed: $passes"
