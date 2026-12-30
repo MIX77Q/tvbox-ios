@@ -336,7 +336,7 @@ final class MPVPlayerController: GLKViewController {
     /// 确保本控制器创建的 EAGLContext 在当前线程为 current（GL 上下文是线程局部的）
     private func activateGLContext() {
         guard let glContext else { return }
-        if EAGLContext.current !== glContext {
+        if EAGLContext.current() !== glContext {
             _ = EAGLContext.setCurrent(glContext)
         }
     }
