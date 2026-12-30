@@ -2,7 +2,46 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.0 / VBoxTV**，[run 52827952251](https://github.com/MIX77Q/tvbox-ios/actions/runs/52827952251) 15/15 步全绿：模拟器编译检查 + 135 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.0 build 14，36,040,119 bytes，多内核自动选择 + 玻璃 UI 深浅色语义 + 三页签，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.0-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.0/`（历史版本报告：v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.1 / VBoxTV**，[run 52856934484](https://github.com/MIX77Q/tvbox-ios/actions/runs/52856934484) 15/15 步全绿：模拟器编译检查 + 138 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.1 build 15，36,054,019 bytes，修复真机 libmpv MKV 闪退：`videotoolbox-copy` 硬解 + OpenGL ES 3 + 主线程安全渲染/销毁 + 自动降级自愈，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.1-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.1/`（历史版本报告：v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.1：修复真机 libmpv MKV 播放闪退（copy 硬解 + GLES3 + 崩溃自愈）
+
+### 1. 根因
+
+真机（iPhone17,1 / iOS 27.3）播 MKV 线路：AVPlayer 不支持 → 自动回退 libmpv `hwdec=videotoolbox`（零拷贝 VideoToolbox→GLES 互操作）+ ES2 渲染上下文 → 打印 `High bit depth FBOs unsupported. Enabling dumb mode.` 后约 4 秒被系统无信号终止（无 `crash-*.txt`，下次启动残留 `stage=mpv-start`）。叠加问题：`mpvRenderUpdate` 回调无节流地向主队列堆积 `display()`；render context 在事件线程 / 非当前 GL 上下文释放；`drawIn` 未先 `mpv_render_context_update`；后台仍执行 GL 命令；mpv 缓存无上限。
+
+### 2. 修复
+
+- **硬解改 `videotoolbox-copy`**（仍为 VideoToolbox 硬解，帧拷回内存再上传纹理），绕开 GL 互操作；`MPVDecodeConfig.hwdecValue` 返回 `hardware ? "videotoolbox-copy" : "no"`。
+- **OpenGL ES 3 优先**：`EAGLContext(api: .openGLES3)`，失败回退 ES2；`activateGLContext()` 每次渲染/释放前确保上下文为 current（日志 `mpv: gl context=es3`）。
+- **渲染时序**：GLKViewController 60fps 驱动 `mpv_render_context_update → render → report_swap`；`mpvRenderUpdate` 回调置空，不再堆积主队列任务。
+- **主线程安全销毁**：`shutdown()` 转主线程 `teardownOnMain()`（清回调 → `activateGLContext()` → `mpv_render_context_free` → 事件队列 `mpv_terminate_destroy`）；`MPV_EVENT_SHUTDOWN` 同转主线程。
+- **后台暂停**：绘制回调在后台直接返回；播放页 `scenePhase == .background` 时暂停 libmpv、回前台恢复。
+- **缓存上限**：`cache-secs=8`、`demuxer-readahead-secs=4`、`demuxer-max-bytes=48MB`、`demuxer-max-back-bytes=8MB`、`vd-queue-max-bytes=64MB`、`vd-queue-max-samples=4`、`network-timeout=15`。
+- **日志升级 info 级**：`mpv: init decode=... hwdec=... safety=N`、`mpv: render context ok`、`mpv: stream opened dur=... hwdec-current=... video=...`、`mpv: first frame WxH`、`mpv: file loaded ...`。
+
+### 3. libmpv 崩溃自愈（新增 `Engine/MPVSafety.swift`）
+
+- 等级 0 标准（`videotoolbox-copy`）→ 1 仅软解（`hwdec=no`，`effectiveKind` 把 `mpv` 映射为 `mpvSoft`）→ 2 停用 libmpv（只走 AVPlayer，给出明确提示）。
+- `MPVSessionGuard` 持久化会话哨兵 `mpv.session.active`：起播写入（`stage=starting`）→ `onFileLoaded` → 播放 ≥15s 视为稳定 → 正常结束 / 错误 / 切集 / 切后台清除；启动时 `reconcileOnLaunch()` 发现上次未正常结束则等级 +1 并记 `mpv: previous session ended abnormally (...) -> safety level 0->1`；`CFBundleVersion` 变化自动复位；探针页禁用。
+- 设置 → 播放设置新增「libmpv 兼容状态」卡片：显示正常 / 已降级为仅软解 / 已停用 libmpv；等级 >0 时可「重置 libmpv 兼容状态」。
+- 断言新增 `MPVDecodeConfig.hwdec`（期望 `videotoolbox-copy`）、`MPVSafety.levels`、`MPVSafety.hwdec`、`MPVSafety.effectiveKind`（共 138 条）。
+
+### 4. CI 实测结果（v2.0.1，run 52856934484，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（x86_64 + arm64） |
+| 纯逻辑断言 | **138 条全部 PASS，0 FAIL** |
+| libmpv 自检 | `SELFTEST mpv = api=2.6 version=mpv v0.42.0-dirty`，`logicSummary = ok` |
+| 断言门禁 | `all assertions passed: 138`（门禁已强化：0 断言或 summary 非 ok 直接判失败） |
+| libmpv 探针（模拟器 `hwdec=no`） | `mpv: gl context=es3` → `mpv: render context ok` → `mpv: stream opened dur=6.0 hwdec-current=? video=H.264` → `mpv: file loaded kind=mpv dur=6.0 mem=38MB` → `mpv: first frame 1206x2622 mem=120MB`；软解探针 `kind=mpvSoft mem=36MB` |
+| UI 探针 | 11 页全部 `ALIVE`、截图 **11/11 attempt 1 通过**、`crash files collected: 0` |
+| 设备包 | `2.0.1(15)`，36,054,019 bytes；97 framework（含 Libmpv / Python）；未签名 |
+
+CI 排障：run 52/53 为 `EAGLContext.current()` 写法与可选值赋值编译错误；run 54 首页 console 未捕获导致门禁失效（增加模拟器预热 + 12 次截图重试 + 0 断言判失败）；run 55 门禁拦下 `MPVSafety.effectiveKind` 对非 mpv 请求误映射（改为 `guard requested.usesMPV else { return requested }`）；run 56 全绿。
+
+报告与截图：`dist/v2.0.1-自检报告.md`、`dist/ui-probe-v2.0.1/`。真机验证：正常应见 `mpv: init decode=hardware hwdec=videotoolbox-copy safety=0` 与 `hwdec-current=videotoolbox-copy`；若仍被强杀，下次启动自动降级（日志 `safety level 0->1`）后以软解播放；可在「设置 → 播放设置 → 重置 libmpv 兼容状态」恢复。
 
 ## v2.0.0：多内核自动选择、深色玻璃 UI、三页签、全屏内嵌选集、流畅度优化
 

@@ -1,0 +1,65 @@
+[12-30 23:13:41] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:14:19] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:14:34] selftest: probe=- logicFailed=0 python=true
+[12-30 23:15:01] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:15:27] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:15:28] stage: probe
+[12-30 23:15:28] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-30 23:15:29] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-30 23:15:29] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-30 23:15:29] engine: avplayer reason=avplayer 4k=false mem=35MB
+[12-30 23:15:29] stage: starting
+[12-30 23:15:30] stage: ready
+[12-30 23:15:30] item ready dur=6.0 mem=41MB
+[12-30 23:15:58] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:15:58] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=41MB ts=12-30 23:15:30
+[12-30 23:15:59] stage: probe
+[12-30 23:15:59] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-30 23:16:00] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-30 23:16:00] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-30 23:16:00] engine: avplayer reason=avplayer 4k=false mem=36MB
+[12-30 23:16:00] stage: starting
+[12-30 23:16:00] stage: ready
+[12-30 23:16:00] item ready dur=6.0 mem=39MB
+[12-30 23:16:28] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:16:28] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=38MB ts=12-30 23:16:00
+[12-30 23:16:29] stage: probe
+[12-30 23:16:29] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpv
+[12-30 23:16:29] engine: forced mpv safety=0
+[12-30 23:16:29] stage: mpv-start
+[12-30 23:16:29] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 kind=mpv hwdec=no safety=0 reason=forced-mpv startAt=- headers= fallback=false mem=19MB
+[12-30 23:16:29] mpv: gl context=es3
+[12-30 23:16:29] mpv: init decode=hardware hwdec=no safety=0
+[12-30 23:16:29] mpv: render context ok
+[12-30 23:16:29] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-30 23:16:29] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 161 kbps) [default]
+[12-30 23:16:29] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 mem=23MB
+[12-30 23:16:29] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-30 23:16:29] mpv: file loaded kind=mpv dur=6.0 mem=38MB
+[12-30 23:16:34] mpv: first frame 1206x2622 mem=120MB
+[12-30 23:16:36] mpv: [libmpv_render] after creating texture: OpenGL error INVALID_ENUM.
+[12-30 23:17:24] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:17:24] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-start mem=49MB ts=12-30 23:16:29
+[12-30 23:17:25] stage: probe
+[12-30 23:17:25] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpvSoft
+[12-30 23:17:25] engine: forced mpvSoft safety=0
+[12-30 23:17:25] stage: mpv-start
+[12-30 23:17:25] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/888666CE-8805-4E4B-A06B-A8DE49612055/TVBox.app/probe.mp4 kind=mpvSoft hwdec=no safety=0 reason=forced-mpvSoft startAt=- headers= fallback=false mem=20MB
+[12-30 23:17:25] mpv: gl context=es3
+[12-30 23:17:25] mpv: init decode=software hwdec=no safety=0
+[12-30 23:17:25] mpv: render context ok
+[12-30 23:17:25] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-30 23:17:25] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 161 kbps) [default]
+[12-30 23:17:25] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 mem=23MB
+[12-30 23:17:25] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-30 23:17:25] mpv: file loaded kind=mpvSoft dur=6.0 mem=36MB
+[12-30 23:17:29] mpv: first frame 1206x2622 mem=99MB
+[12-30 23:17:32] mpv: [libmpv_render] after creating texture: OpenGL error INVALID_ENUM.
+[12-30 23:18:14] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:18:14] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-start mem=39MB ts=12-30 23:17:26
+[12-30 23:18:34] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:18:54] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:19:13] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:19:33] ===== launch v2.0.1(15) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 23:19:36] orientation: request mask=8 allowedLandscape=true from=1
+[12-30 23:19:39] orientation: request mask=2 allowedLandscape=false from=3
