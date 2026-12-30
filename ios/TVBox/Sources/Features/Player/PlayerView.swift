@@ -94,6 +94,9 @@ struct PlayerView: View {
     @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
     @AppStorage("player.engine") private var enginePreference = "auto"
     @AppStorage("player.preferMPV") private var preferMPVLegacy = false
+    /// libmpv 兼容降级等级（0 标准硬解 copy / 1 仅软解 / 2 停用 libmpv），由启动时的异常会话检测自动升级
+    @AppStorage("mpv.safety.level") private var mpvSafetyLevel = 0
+    @State private var resumeAfterBackground = false
     @Environment(\.scenePhase) private var scenePhase
 
     // 交互增强
@@ -138,6 +141,12 @@ struct PlayerView: View {
             _activeMPVKind = State(initialValue: initialBackend)
         }
     }
+
+    /// 当前是否允许使用 libmpv：安装包带 libmpv 且未被兼容模式停用
+    private var mpvAllowed: Bool { MPVProbe.available && MPVSafety.allowsMPV(level: mpvSafetyLevel) }
+
+    /// 安装包带 libmpv，但上次会话异常退出后被兼容模式自动停用
+    private var mpvDisabledBySafety: Bool { MPVProbe.available && !MPVSafety.allowsMPV(level: mpvSafetyLevel) }
 
     /// 设置页保存的内核偏好（兼容旧版 `player.preferMPV` 开关）
     private var preferredEngine: PlayerEngineKind? {
@@ -253,7 +262,26 @@ struct PlayerView: View {
             DispatchQueue.main.async { measureSafeInsets() }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { measureSafeInsets() }
+            switch phase {
+            case .active:
+                measureSafeInsets()
+                if resumeAfterBackground, backend == .mpv, mpvController != nil {
+                    mpvController?.setPause(false)
+                }
+                resumeAfterBackground = false
+            case .background:
+                // libmpv 走 OpenGL 渲染，系统禁止后台执行 GL 命令：切后台先暂停并清除会话标记，回前台再继续
+                if backend == .mpv {
+                    resumeAfterBackground = isPlaying
+                    if isPlaying {
+                        mpvController?.setPause(true)
+                        isPlaying = false
+                    }
+                    MPVSessionGuard.finish()
+                }
+            default:
+                break
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
@@ -630,7 +658,7 @@ struct PlayerView: View {
                 Button("关闭") { closePlayer() }
                     .buttonStyle(.bordered)
                     .tint(.white)
-                if backend == .avplayer, MPVProbe.available {
+                if backend == .avplayer, mpvAllowed {
                     Button("用 libmpv 播放") {
                         switchEngine(to: .mpv)
                     }
@@ -821,9 +849,17 @@ struct PlayerView: View {
         Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed) forced=\(forced?.rawValue ?? "auto")")
 
         // 强制 libmpv（设置偏好 / 手动切换 / 自检探针）：不经 AVFoundation 探测，直接交给 mpv（硬解或软解）
-        if let forced = forced, forced.usesMPV, MPVProbe.available {
-            Diag.log("engine: forced \(forced.rawValue)")
+        if let forced = forced, forced.usesMPV, mpvAllowed {
+            Diag.log("engine: forced \(forced.rawValue) safety=\(mpvSafetyLevel)")
             startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, kind: forced, reason: "forced-\(forced.rawValue)", isFallback: false)
+            return
+        }
+        if let forced = forced, forced.usesMPV, mpvDisabledBySafety {
+            loading = false
+            Diag.stage("probe-blocked")
+            Diag.log("engine: mpv disabled by safety level \(mpvSafetyLevel), forced=\(forced.rawValue)")
+            teardownMPVIfNeeded()
+            errorText = "libmpv 内核已在本机自动停用（此前播放时异常退出，为避免反复闪退）。\n\n可到「设置 → 播放设置 → 重置 libmpv 兼容状态」重新启用，或改用 AVPlayer 线路。\n\n（诊断信息已写入日志：设置 → 诊断日志）"
             return
         }
 
@@ -834,13 +870,13 @@ struct PlayerView: View {
                 guard token == playToken else { return }
                 if let probe = hlsProbe {
                     Diag.log("hls probe: \(probe.summary) problem=\(probe.problem ?? "none")")
-                    let decision = EnginePlanner.decide(raw: RawStreamProbe(), probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+                    let decision = EnginePlanner.decide(raw: RawStreamProbe(), probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: mpvAllowed)
                     if let blocked = decision.blockedMessage {
                         loading = false
                         Diag.stage("probe-blocked")
                         Diag.log("hls probe blocked playback: \(blocked)")
                         teardownMPVIfNeeded()
-                        errorText = blocked + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
+                        errorText = blocked + (mpvDisabledBySafety ? "\n\nlibmpv 内核因之前异常退出已被自动停用，可在「设置 → 播放设置」重置兼容状态。" : "") + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
                         return
                     }
                     if decision.engine.usesMPV {
@@ -863,7 +899,7 @@ struct PlayerView: View {
             Diag.log("box probe: \(raw.summary)")
             var playURL = url
             var assetHeaders = req.headers
-            let preDecision = EnginePlanner.decide(raw: raw, probe: MediaProbe(), forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+            let preDecision = EnginePlanner.decide(raw: raw, probe: MediaProbe(), forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: mpvAllowed)
             if preDecision.blockedMessage == nil, preDecision.engine == .avplayer, raw.needsHEVCPatch {
                 if let relayed = StreamRelay.shared.register(
                     url: url,
@@ -887,13 +923,13 @@ struct PlayerView: View {
                 guard token == playToken else { return }
                 Diag.log("probe: \(probe.summary) problem=\(probe.problem ?? "none")")
             }
-            let decision = EnginePlanner.decide(raw: raw, probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: MPVProbe.available)
+            let decision = EnginePlanner.decide(raw: raw, probe: probe, forced: forced, autoFallback: autoFallbackMPV, mpvAvailable: mpvAllowed)
             if let blocked = decision.blockedMessage {
                 loading = false
                 Diag.stage("probe-blocked")
                 Diag.log("probe blocked playback: \(blocked)")
                 teardownMPVIfNeeded()
-                errorText = blocked + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
+                errorText = blocked + (mpvDisabledBySafety ? "\n\nlibmpv 内核因之前异常退出已被自动停用，可在「设置 → 播放设置」重置兼容状态。" : "") + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
                 return
             }
             if decision.engine.usesMPV {
@@ -963,15 +999,21 @@ struct PlayerView: View {
         subtitleGroup = nil
         selectedAudio = nil
         selectedSubtitle = nil
+        // 兼容降级：等级 ≥ 1 时硬解统一按软解运行（日志里注明）
+        let effective = MPVSafety.effectiveKind(requested: kind, level: mpvSafetyLevel)
+        if effective != kind {
+            Diag.log("mpv: safety level \(mpvSafetyLevel) downgrades \(kind.rawValue) -> \(effective.rawValue)")
+        }
         backend = .mpv
-        activeMPVKind = kind
-        // 硬解 / 软解切换需要按对应 hwdec 重新创建实例
-        if let existing = mpvController, existing.hardwareDecode != kind.hardwareDecode {
+        activeMPVKind = effective
+        // 硬解 / 软解切换或旧实例已退出时，按对应 hwdec 重新创建实例
+        if let existing = mpvController, existing.hardwareDecode != effective.hardwareDecode || !existing.isMPVAlive {
             existing.shutdown()
             mpvController = nil
+            MPVSessionGuard.finish()
         }
         if mpvController == nil {
-            let controller = MPVPlayerController(hardwareDecode: kind.hardwareDecode)
+            let controller = MPVPlayerController(hardwareDecode: effective.hardwareDecode)
             bindMPVCallbacks(controller)
             mpvController = controller
         }
@@ -980,11 +1022,14 @@ struct PlayerView: View {
         isBuffering = true
         isPlaying = false
         bufferedTime = 0
+        let hwdec = MPVDecodeConfig.currentHwdec(hardware: effective.hardwareDecode)
         Diag.stage("mpv-start")
-        Diag.log("engine: mpv start \(Diag.shortURL(url.absoluteString)) kind=\(kind.rawValue) hwdec=\(MPVDecodeConfig.currentHwdec(hardware: kind.hardwareDecode)) reason=\(reason) startAt=\(resumeFrom.map { String(format: "%.1f", $0) } ?? "-") headers=\(headers.keys.sorted().joined(separator: ",")) fallback=\(isFallback) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        Diag.log("engine: mpv start \(Diag.shortURL(url.absoluteString)) kind=\(effective.rawValue) hwdec=\(hwdec) safety=\(mpvSafetyLevel) reason=\(reason) startAt=\(resumeFrom.map { String(format: "%.1f", $0) } ?? "-") headers=\(headers.keys.sorted().joined(separator: ",")) fallback=\(isFallback) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        // 记录进行中的会话：若进程在起播 / 早播阶段被系统直接杀掉，下次启动会自动降低兼容等级
+        MPVSessionGuard.begin(kind: effective.rawValue, hwdec: hwdec)
         mpvController?.load(url: url.absoluteString, headers: headers, startAt: resumeFrom, paused: false)
         scheduleHideControls()
-        startMPVWatchdog(token: playToken, kind: kind)
+        startMPVWatchdog(token: playToken, kind: effective)
     }
 
     @MainActor
@@ -1019,17 +1064,20 @@ struct PlayerView: View {
             self.isBuffering = false
             if duration.isFinite, duration > 0 { self.duration = duration }
             controller.setSpeed(self.speed)
+            MPVSessionGuard.markLoaded()
             Diag.log("mpv: file loaded kind=\(self.activeMPVKind.rawValue) dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
             self.scheduleHideControls()
         }
         controller.onEnded = { [weak controller] in
             guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
+            MPVSessionGuard.finish()
             self.handleEnded()
         }
         controller.onError = { [weak controller] message in
             guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
             self.loading = false
             self.isBuffering = false
+            MPVSessionGuard.finish()
             Diag.log("mpv: error kind=\(self.activeMPVKind.rawValue) \(message)")
             if self.tryFallbackToMPVSoft(reason: "mpv-error") { return }
             self.errorText = "\(self.activeMPVKind.label) 无法播放：\(message)"
@@ -1042,6 +1090,7 @@ struct PlayerView: View {
         guard mpvController != nil || backend == .mpv else { return }
         fallbackTask?.cancel()
         fallbackTask = nil
+        MPVSessionGuard.finish()
         mpvController?.shutdown()
         mpvController = nil
         backend = .avplayer
@@ -1054,7 +1103,7 @@ struct PlayerView: View {
     @MainActor
     @discardableResult
     private func tryFallbackToMPV(reason: String) -> Bool {
-        guard backend == .avplayer, autoFallbackMPV, MPVProbe.available, !avFallbackTried,
+        guard backend == .avplayer, autoFallbackMPV, mpvAllowed, !avFallbackTried,
               forcedEngine != .avplayer, let url = currentPlayURL else { return false }
         avFallbackTried = true
         mpvSoftTried = false
@@ -1071,7 +1120,7 @@ struct PlayerView: View {
     @MainActor
     @discardableResult
     private func tryFallbackToMPVSoft(reason: String) -> Bool {
-        guard backend == .mpv, activeMPVKind == .mpv, autoFallbackMPV, MPVProbe.available, !mpvSoftTried,
+        guard backend == .mpv, activeMPVKind == .mpv, autoFallbackMPV, mpvAllowed, !mpvSoftTried,
               forcedEngine != .mpvSoft, let url = currentPlayURL else { return false }
         mpvSoftTried = true
         fallbackTask?.cancel()
@@ -1568,6 +1617,7 @@ struct PlayerView: View {
     private func cleanup() {
         fallbackTask?.cancel()
         fallbackTask = nil
+        MPVSessionGuard.finish()
         let wasMPV = backend == .mpv
         let finalEngine = wasMPV ? activeMPVKind.rawValue : "avplayer"
         let finalPosition = wasMPV ? currentTime : player.currentTime().seconds

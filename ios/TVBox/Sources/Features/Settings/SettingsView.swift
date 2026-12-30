@@ -711,6 +711,7 @@ private struct PlaybackSettingsView: View {
     @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
     @AppStorage("player.engine") private var enginePreference = "auto"
     @AppStorage("player.preferMPV") private var preferMPVLegacy = false
+    @AppStorage("mpv.safety.level") private var mpvSafetyLevel = 0
 
     private var currentEnginePreference: EnginePreference {
         if let pref = EnginePreference(rawValue: enginePreference) { return pref }
@@ -764,6 +765,54 @@ private struct PlaybackSettingsView: View {
             .cardStyle(radius: 20)
 
             InfoCard(text: "自动选择（推荐）：AVPlayer 优先（保留画中画与 AirPlay 2），探测发现不支持时直接用 libmpv 硬解，硬解异常再降级 libmpv 软解。手动指定内核后不再自动切换，适合排障或固定偏好。\n\n4K / HDR 不做清晰度限制，按原始最高画质播放；MP4 直链会先解析容器盒（编码 / 位深 / HDR / 参数集），hev1 通过本机中继改写为 hvc1 后再交给 AVPlayer。")
+
+            GroupLabel(text: "libmpv 兼容状态")
+            VStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: mpvSafetyLevel == 0 ? "checkmark.shield" : "exclamationmark.shield")
+                        .foregroundColor(mpvSafetyLevel == 0 ? Palette.secondary : Palette.accent)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(mpvSafetyLevel == 0 ? "正常" : (mpvSafetyLevel == 1 ? "已降级为仅软解" : "已停用 libmpv"))
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(Palette.text)
+                        Text(MPVSafety.label(level: mpvSafetyLevel))
+                            .font(.system(size: 11))
+                            .foregroundColor(Palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                if mpvSafetyLevel > 0 {
+                    Divider().padding(.leading, 14)
+                    Button {
+                        Haptics.tap()
+                        MPVSafety.reset()
+                        mpvSafetyLevel = 0
+                        Diag.log("mpv: safety level reset by user")
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .foregroundColor(Palette.accent)
+                            Text("重置 libmpv 兼容状态")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(Palette.accent)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .cardStyle(radius: 20)
+
+            InfoCard(text: "真机硬解使用 VideoToolbox copy 模式（仍是硬件解码，避开零拷贝互操作的兼容问题），渲染上下文优先 OpenGL ES 3。若某次 libmpv 在起播 / 早播阶段被系统强杀，下次启动会自动降级：标准硬解 → 仅软解 → 停用 libmpv（只走 AVPlayer），避免反复闪退；确认问题已解决后可点上方按钮恢复。libmpv 播放切到后台会自动暂停（系统不允许后台执行 OpenGL）。")
+
             InfoCard(text: "若播放异常，请到「设置 → 诊断日志」分享日志：日志里会记录 `box probe:`、`engine:`（内核选择 / 回退原因，如 fallback:mpv-error、fallback:hw-timeout）与 `mpv:` 事件。")
         }
     }

@@ -51,7 +51,7 @@ enum EnginePreference: String, CaseIterable, Identifiable {
         switch self {
         case .auto: return "AVPlayer 优先（保留画中画 / AirPlay 2）；不支持的封装与编码自动切到 libmpv 硬解，硬解异常再降级 libmpv 软解。"
         case .avplayer: return "只用系统原生 AVPlayer，不自动回退；不支持的格式会直接提示。"
-        case .mpv: return "libmpv + VideoToolbox 硬解，适合 MKV / AV1 / Dolby Vision 等；画中画与 AirPlay 2 不可用。"
+        case .mpv: return "libmpv + VideoToolbox 硬解（copy 模式，兼容性优先），适合 MKV / AV1 / Dolby Vision 等；画中画与 AirPlay 2 不可用。"
         case .mpvSoft: return "libmpv 纯软件解码，兼容性最好，适合硬解花屏 / 黑屏 / 无声；功耗略高。"
         }
     }
@@ -78,16 +78,24 @@ enum EnginePreference: String, CaseIterable, Identifiable {
 
 /// libmpv 解码参数（纯函数，自检可断言）
 enum MPVDecodeConfig {
+    /// 真机硬解使用 `videotoolbox-copy`（仍是 VideoToolbox 硬件解码，只把解码帧拷回内存再上传纹理）：
+    /// 零拷贝 `videotoolbox` 走 mpv 的 hwdec_ios_gl 互操作（CVOpenGLESTextureCache），
+    /// 在 ES3 下纹理缓存会拒绝 GL_RG（-6683）导致画面发绿，且在真机新系统上会在起播阶段卡死 / 被系统强杀。
+    /// 模拟器没有 VideoToolbox，恒为 `no`。
     static func hwdecValue(hardware: Bool, simulator: Bool) -> String {
         if simulator { return "no" }
-        return hardware ? "videotoolbox" : "no"
+        return hardware ? "videotoolbox-copy" : "no"
     }
 
     static func currentHwdec(hardware: Bool) -> String {
+        MPVSafety.hwdec(level: MPVSafety.currentLevel, hardware: hardware, simulator: isSimulator)
+    }
+
+    static var isSimulator: Bool {
 #if targetEnvironment(simulator)
-        return hwdecValue(hardware: hardware, simulator: true)
+        return true
 #else
-        return hwdecValue(hardware: hardware, simulator: false)
+        return false
 #endif
     }
 }
@@ -162,7 +170,7 @@ enum EnginePlanner {
             if mpvAvailable {
                 return EngineDecision(engine: forced, reason: "forced-\(forced.rawValue)", blockedMessage: nil)
             }
-            return EngineDecision(engine: .avplayer, reason: "forced-\(forced.rawValue)", blockedMessage: "当前安装包未包含 libmpv 内核，无法切换到 \(forced.label)。")
+            return EngineDecision(engine: .avplayer, reason: "forced-\(forced.rawValue)", blockedMessage: "当前无法使用 libmpv 内核（安装包未包含，或已被本机兼容模式停用）。")
         }
         // raw.problem 可能尚未写入（纯逻辑调用 / HLS 走 probe）：这里按同一套规则补算一次，
         // 空 RawStreamProbe（container=unknown, codec=?）不会产生误判。
@@ -179,7 +187,7 @@ enum EnginePlanner {
             if autoFallback, mpvAvailable {
                 return EngineDecision(engine: .mpv, reason: reason, blockedMessage: nil)
             }
-            let suffix = mpvAvailable ? "" : "\n\n（当前安装包未包含 libmpv 内核）"
+            let suffix = mpvAvailable ? "" : "\n\n（libmpv 内核当前不可用）"
             return EngineDecision(engine: .avplayer, reason: reason, blockedMessage: problem + suffix)
         }
         return EngineDecision(engine: .avplayer, reason: "avplayer", blockedMessage: nil)
@@ -227,9 +235,16 @@ enum MPVProbe {
 
 // MARK: - libmpv 播放控制器（GLKView + mpv render API）
 
-/// 基于 libmpv 的播放控制器（OpenGL ES 渲染，参考 MPVKit Demo 的 vo=libmpv 方案）。
+/// 基于 libmpv 的播放控制器（OpenGL ES 3 渲染，参考 MPVKit Demo 的 vo=libmpv 方案）。
 /// 仅作为 AVPlayer 的自动回退引擎：承担 MKV / FLV / TS 封装、AV1 / VP9 / VVC、Dolby Vision、
 /// 无参数集 hev1、以及 AVPlayer 运行期打开/解码失败的场景。画中画 / AirPlay 2 由 AVPlayer 提供。
+///
+/// 渲染线程约定（libmpv render.h）：
+/// - 所有 `mpv_render_*` 调用必须在同一线程、且创建 render context 时的 EAGLContext 为当前上下文；
+/// - 不能在 mpv 的唤醒 / 更新回调里直接调 `mpv_render_*`；
+/// - `mpv_render_context_free` 必须在 `mpv_terminate_destroy` 之前、GL 上下文为当前时调用。
+/// 这里把渲染（GLKViewController 的 60fps 绘制回调）与销毁（主线程）都放在主线程，
+/// mpv 事件循环只读事件、把回调派回主线程，避免跨线程使用已释放的 render context。
 final class MPVPlayerController: GLKViewController {
     /// 是否开启 VideoToolbox 硬解（false = 纯软解，用于硬解失败后的最终降级）
     let hardwareDecode: Bool
@@ -255,24 +270,28 @@ final class MPVPlayerController: GLKViewController {
 
     private var mpv: OpaquePointer?
     private var mpvGL: OpaquePointer?
+    private var glContext: EAGLContext?
     private var defaultFBO: GLint = -1
     private let eventQueue = DispatchQueue(label: "com.vboxtv.mpv.events", qos: .userInteractive)
     private var pendingLoad: (url: String, headers: [String: String], startAt: Double?, paused: Bool)?
     private var lastPaused = false
     private var lastBuffering = false
-    private var sendedShutdown = false
+    private var cachedDuration: Double = 0
+    private var isShuttingDown = false
+    private var firstFrameLogged = false
+    private var stableReported = false
 
-    private var isSimulator: Bool {
-#if targetEnvironment(simulator)
-        return true
-#else
-        return false
-#endif
-    }
+    private var isSimulator: Bool { MPVDecodeConfig.isSimulator }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        (view as? GLKView)?.backgroundColor = .black
+        if let glView = view as? GLKView {
+            glView.backgroundColor = .black
+            glView.enableSetNeedsDisplay = false
+            glView.isOpaque = true
+        }
+        preferredFramesPerSecond = 60
+        observeAppLifecycle()
         setupContext()
         setupMpv()
         if let pending = pendingLoad {
@@ -281,17 +300,43 @@ final class MPVPlayerController: GLKViewController {
         }
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        // 正常情况下 PlayerView 会调用 shutdown()（主线程异步 terminate）；这里只兜底同步释放
+        if let handle = mpv {
+            if let gl = mpvGL {
+                mpv_render_context_set_update_callback(gl, nil, nil)
+                activateGLContext()
+                mpv_render_context_free(gl)
+            }
+            mpv_terminate_destroy(handle)
+        }
+    }
+
     // MARK: 初始化
 
     private func setupContext() {
-        guard let context = EAGLContext(api: .openGLES2) else {
+        // 优先 OpenGL ES 3：支持半浮点 FBO，mpv 不会退到 dumb mode（HDR / 10bit 走完整渲染管线）
+        if let context = EAGLContext(api: .openGLES3) {
+            glContext = context
+            Diag.log("mpv: gl context=es3")
+        } else if let context = EAGLContext(api: .openGLES2) {
+            glContext = context
+            Diag.log("mpv: gl context=es2 (es3 unavailable)")
+        } else {
             Diag.log("mpv: create EAGLContext failed")
             return
         }
-        if !EAGLContext.setCurrent(context) {
-            Diag.log("mpv: EAGLContext.setCurrent failed")
+        activateGLContext()
+        (view as? GLKView)?.context = glContext
+    }
+
+    /// 确保本控制器创建的 EAGLContext 在当前线程为 current（GL 上下文是线程局部的）
+    private func activateGLContext() {
+        guard let glContext else { return }
+        if EAGLContext.currentContext !== glContext {
+            _ = EAGLContext.setCurrent(glContext)
         }
-        (view as? GLKView)?.context = context
     }
 
     private func setupMpv() {
@@ -301,13 +346,14 @@ final class MPVPlayerController: GLKViewController {
             return
         }
         mpv = handle
-        _ = mpv_request_log_messages(handle, "warn")
+        _ = mpv_request_log_messages(handle, "info")
         _ = mpv_set_option_string(handle, "vo", "libmpv")
         let hwdec = MPVDecodeConfig.currentHwdec(hardware: hardwareDecode)
         _ = mpv_set_option_string(handle, "hwdec", hwdec)
-        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec)")
+        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec) safety=\(MPVSafety.currentLevel)")
         _ = mpv_set_option_string(handle, "subs-match-os-language", "yes")
         _ = mpv_set_option_string(handle, "subs-fallback", "yes")
+        _ = mpv_set_option_string(handle, "sub-auto", "no")
         _ = mpv_set_option_string(handle, "osc", "no")
         _ = mpv_set_option_string(handle, "osd-level", "0")
         _ = mpv_set_option_string(handle, "input-default-bindings", "no")
@@ -316,8 +362,23 @@ final class MPVPlayerController: GLKViewController {
         _ = mpv_set_option_string(handle, "config", "no")
         _ = mpv_set_option_string(handle, "keep-open", "yes")
         _ = mpv_set_option_string(handle, "user-agent", HTTP.defaultUA)
+        // 网盘大文件（几十 GB 的 REMUX / MKV）走本机 HTTP 代理：限制预读与解码队列，避免内存暴涨被 jetsam 杀掉
+        _ = mpv_set_option_string(handle, "cache", "auto")
+        _ = mpv_set_option_string(handle, "cache-on-disk", "no")
+        _ = mpv_set_option_string(handle, "cache-secs", "8")
+        _ = mpv_set_option_string(handle, "demuxer-readahead-secs", "4")
+        _ = mpv_set_option_string(handle, "demuxer-max-bytes", "50331648")
+        _ = mpv_set_option_string(handle, "demuxer-max-back-bytes", "8388608")
+        _ = mpv_set_option_string(handle, "vd-queue-enable", "yes")
+        _ = mpv_set_option_string(handle, "vd-queue-max-bytes", "67108864")
+        _ = mpv_set_option_string(handle, "vd-queue-max-samples", "4")
+        _ = mpv_set_option_string(handle, "network-timeout", "15")
 
-        checkError("initialize", mpv_initialize(handle))
+        let initStatus = mpv_initialize(handle)
+        if initStatus < 0 {
+            Diag.log("mpv: initialize failed: \(String(cString: mpv_error_string(initStatus)))")
+            return
+        }
 
         let api = UnsafeMutableRawPointer(mutating: (MPV_RENDER_API_TYPE_OPENGL as NSString).utf8String)
         var initParams = mpv_opengl_init_params(
@@ -336,9 +397,13 @@ final class MPVPlayerController: GLKViewController {
             if status < 0 {
                 Diag.log("mpv: render_context_create failed: \(String(cString: mpv_error_string(status)))")
                 mpvGL = nil
+            } else {
+                Diag.log("mpv: render context ok")
             }
         }
         if let gl = mpvGL {
+            // 更新回调只作通知：真正的 mpv_render_context_update / render 在 GLKView 的绘制回调（主线程）里做，
+            // 既不在回调里调 render，也不会向主队列堆积大量 display() 任务
             mpv_render_context_set_update_callback(
                 gl,
                 mpvRenderUpdate,
@@ -357,6 +422,22 @@ final class MPVPlayerController: GLKViewController {
         }, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()))
     }
 
+    private func observeAppLifecycle() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    @objc private func appDidEnterBackground() {
+        // Apple 禁止后台执行 OpenGL ES 命令，后台时暂停绘制
+        isPaused = true
+    }
+
+    @objc private func appWillEnterForeground() {
+        guard !isShuttingDown else { return }
+        isPaused = false
+    }
+
     // MARK: 播放控制
 
     func load(url: String, headers: [String: String], startAt: Double? = nil, paused: Bool = false) {
@@ -369,6 +450,9 @@ final class MPVPlayerController: GLKViewController {
 
     private func performLoad(url: String, headers: [String: String], startAt: Double?, paused: Bool) {
         guard let handle = mpv else { return }
+        cachedDuration = 0
+        firstFrameLogged = false
+        stableReported = false
         let fields = headers
             .filter { !$0.key.isEmpty && !$0.value.isEmpty && $0.key.lowercased() != "range" }
             .map { "\($0.key): \($0.value)" }
@@ -420,32 +504,47 @@ final class MPVPlayerController: GLKViewController {
         return value
     }
 
-    /// 主动停止并释放 mpv 实例（可重复调用）。
+    func getString(_ name: String) -> String {
+        guard let handle = mpv, let cstr = mpv_get_property_string(handle, name) else { return "" }
+        defer { mpv_free(cstr) }
+        return String(cString: cstr)
+    }
+
+    /// 主动停止并释放 mpv 实例（可重复调用，必须在主线程调用；非主线程会自动切回主线程）。
     func shutdown() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.shutdown() }
+            return
+        }
+        teardownOnMain()
+    }
+
+    /// 释放顺序遵循 libmpv 约定：停绘制 → 清更新回调 → 在当前 GL 上下文调用 render_context_free → terminate_destroy。
+    private func teardownOnMain() {
+        isShuttingDown = true
+        isPaused = true
         let handle = mpv
         let gl = mpvGL
         mpv = nil
         mpvGL = nil
         pendingLoad = nil
+        onTime = nil
+        onState = nil
+        onFileLoaded = nil
+        onEnded = nil
+        onError = nil
         if let gl {
             mpv_render_context_set_update_callback(gl, nil, nil)
+            activateGLContext()
+            mpv_render_context_free(gl)
         }
-        eventQueue.async {
-            if let gl {
-                mpv_render_context_free(gl)
-            }
-            if let handle {
+        if let handle {
+            // 保证 terminate 期间 self 仍存活（唤醒回调持有 self 的 unretained 指针）
+            let keepAlive = self
+            eventQueue.async {
                 mpv_terminate_destroy(handle)
+                withExtendedLifetime(keepAlive) {}
             }
-        }
-    }
-
-    deinit {
-        if let handle = mpv {
-            if let gl = mpvGL {
-                mpv_render_context_free(gl)
-            }
-            mpv_terminate_destroy(handle)
         }
     }
 
@@ -463,9 +562,13 @@ final class MPVPlayerController: GLKViewController {
                     self.handlePropertyChange(event)
                 case MPV_EVENT_FILE_LOADED:
                     let duration = self.getDouble("duration")
+                    if duration.isFinite, duration > 0 { self.cachedDuration = duration }
+                    let hwdecNow = self.getString("hwdec-current")
+                    let videoCodec = self.getString("video-codec")
+                    Diag.log("mpv: stream opened dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) hwdec-current=\(hwdecNow.isEmpty ? "?" : hwdecNow) video=\(videoCodec.isEmpty ? "?" : videoCodec) mem=\(Int(Diag.memoryFootprintMB()))MB")
                     self.dispatchMain { [weak self] in
                         guard let self else { return }
-                        let dur = duration > 0 ? duration : self.getDouble("duration")
+                        let dur = duration > 0 ? duration : self.cachedDuration
                         self.onFileLoaded?(dur)
                     }
                 case MPV_EVENT_END_FILE:
@@ -490,17 +593,22 @@ final class MPVPlayerController: GLKViewController {
                         let prefix = message.prefix.map { String(cString: $0) } ?? ""
                         let text = message.text.map { String(cString: $0) } ?? ""
                         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty, level.contains("error") || level.contains("fatal") || level.contains("warn") {
-                            Diag.log("mpv: [\(prefix)] \(trimmed.prefix(220))")
+                        let lower = level.lowercased()
+                        let isProblem = lower.contains("error") || lower.contains("fatal") || lower.contains("warn")
+                        let infoPrefixes = ["cplayer", "vd", "vo", "gl", "libmpv_render", "hwdec", "lavf", "demux", "stream", "ao", "file"]
+                        let isKeyInfo = lower.contains("info") && infoPrefixes.contains { prefix.contains($0) }
+                        if !trimmed.isEmpty, isProblem || isKeyInfo {
+                            Diag.log("mpv: [\(prefix)] \(String(trimmed.prefix(240)))")
                         }
                     }
                 case MPV_EVENT_SHUTDOWN:
-                    if self.mpv != nil, let gl = self.mpvGL {
-                        self.mpvGL = nil
-                        mpv_render_context_free(gl)
+                    // mpv 内核自行退出：render context 必须在主线程、GL 上下文为当前时释放
+                    let errorCallback = self.onError
+                    self.dispatchMain { [weak self] in
+                        guard let self, self.mpv != nil else { return }
+                        self.teardownOnMain()
+                        errorCallback?("mpv 内核已退出")
                     }
-                    self.mpv = nil
-                    self.dispatchMain { [weak self] in self?.onError?("mpv 内核已退出") }
                 default:
                     break
                 }
@@ -517,13 +625,18 @@ final class MPVPlayerController: GLKViewController {
         case "time-pos":
             guard property.format == MPV_FORMAT_DOUBLE, let data = property.data else { return }
             let position = data.assumingMemoryBound(to: Double.self).pointee
-            let duration = getDouble("duration")
+            let duration = cachedDuration
+            if !stableReported, position.isFinite, position >= MPVSessionGuard.stableSeconds {
+                stableReported = true
+                MPVSessionGuard.markStable()
+            }
             dispatchMain { [weak self] in
                 self?.onTime?(position, duration)
             }
         case "duration":
             guard property.format == MPV_FORMAT_DOUBLE, let data = property.data else { return }
             let duration = data.assumingMemoryBound(to: Double.self).pointee
+            if duration.isFinite, duration > 0 { cachedDuration = duration }
             let position = getDouble("time-pos")
             dispatchMain { [weak self] in
                 self?.onTime?(position, duration)
@@ -565,10 +678,17 @@ final class MPVPlayerController: GLKViewController {
         }
     }
 
-    // MARK: 渲染
+    // MARK: 渲染（主线程，GLKViewController 以 60fps 调 glkView(_:drawIn:)）
 
     override func glkView(_ view: GLKView, drawIn rect: CGRect) {
+        guard !isShuttingDown else { return }
+        // 后台不执行 GL 命令（系统禁止后台 OpenGL ES，可能被直接终止）
+        guard UIApplication.shared.applicationState != .background else { return }
+        activateGLContext()
         guard let mpvGL, mpv != nil else { return }
+        // 先询问更新状态；没有新帧时 mpv_render_context_render 会重绘上一帧（GLKView 每帧都会 present，
+        // 因此不能跳过绘制，否则 present 的是未定义内容的 drawable）
+        _ = mpv_render_context_update(mpvGL)
         glClearColor(0, 0, 0, 0)
         glClear(UInt32(GL_COLOR_BUFFER_BIT))
         glGetIntegerv(UInt32(GL_FRAMEBUFFER_BINDING), &defaultFBO)
@@ -592,6 +712,11 @@ final class MPVPlayerController: GLKViewController {
                 ]
                 mpv_render_context_render(mpvGL, &params)
             }
+        }
+        mpv_render_context_report_swap(mpvGL)
+        if !firstFrameLogged {
+            firstFrameLogged = true
+            Diag.log("mpv: first frame \(dims[2])x\(dims[3]) mem=\(Int(Diag.memoryFootprintMB()))MB")
         }
     }
 
@@ -628,14 +753,10 @@ final class MPVPlayerController: GLKViewController {
     }
 }
 
-/// mpv render 更新回调：通知主线程重绘 GLKView。
+/// mpv render 更新回调（mpv 内部线程）：只作通知，不在回调里调用任何 mpv_render_* 接口。
+/// 实际渲染由 GLKViewController 的 60fps 绘制回调驱动（先 mpv_render_context_update 判断是否有新帧）。
 private func mpvRenderUpdate(_ ctx: UnsafeMutableRawPointer?) {
-    guard let ctx else { return }
-    let controller = Unmanaged<MPVPlayerController>.fromOpaque(ctx).takeUnretainedValue()
-    DispatchQueue.main.async {
-        guard controller.isMPVAlive, let glView = controller.view as? GLKView else { return }
-        glView.display()
-    }
+    // no-op：避免向主队列堆积大量 display() 任务
 }
 
 // MARK: - SwiftUI 承载

@@ -14,6 +14,10 @@ struct TVBoxApp: App {
         Diag.logLaunchInfo()
         // 没有崩溃信号、也没正常退到后台就消失的会话 → 很可能是 jetsam 内存被杀
         Diag.reportAbnormalSessionIfNeeded(archivedCrash: archivedCrash)
+        // libmpv 会话异常中断（起播 / 早播阶段被系统强杀）→ 自动降低兼容等级，避免反复闪退
+        if let change = MPVSessionGuard.reconcileOnLaunch() {
+            Diag.log("mpv: previous session ended abnormally (stage=\(change.snapshot.stage) kind=\(change.snapshot.kind) hwdec=\(change.snapshot.hwdec)) -> safety level \(change.from)->\(change.to)")
+        }
         Diag.markSessionActive()
     }
 
