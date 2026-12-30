@@ -2,7 +2,32 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.8.0 / VBoxTV**，[run 52615080334](https://github.com/MIX77Q/tvbox-ios/actions/runs/52615080334) 12/12 步全绿：模拟器编译检查 + 109 条逻辑断言 + 内嵌 Python 自检 + 9 页 UI 截图（含伪横屏播放页）+ 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.8.0 build 11，22,632,090 bytes，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.8.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.8.0/`（历史版本报告：v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.9.0 / VBoxTV**，[run 52787821595](https://github.com/MIX77Q/tvbox-ios/actions/runs/52787821595) 15/15 步全绿：模拟器编译检查 + 120 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与播放探针 + 10 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.9.0 build 13，35,979,841 bytes，含 libmpv 双引擎，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.9.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.9.0/`（历史版本报告：v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v1.9.0：AVPlayer（画中画 / AirPlay 2）+ libmpv 双引擎自动回退
+
+### 1. 双引擎架构
+
+- **主引擎 AVPlayer**：保留画中画（PiP）与 AirPlay 2，播放页顶栏新增 AirPlay 路由按钮（`AVRoutePickerView`）。
+- **回退引擎 libmpv**：通过 SwiftPM 引入 `MPVKit 1.1.1`（mpv `v0.42.0` + FFmpeg，静态 xcframework，LGPL）；新增 `ios/TVBox/Sources/Engine/MPVEngine.swift`，`MPVPlayerController` 用 GLKit + `vo=libmpv` + OpenGL 渲染回调输出画面，`hwdec=videotoolbox`，观测 `time-pos / duration / pause / paused-for-cache / eof-reached` 与 `log-message` 事件，`http-header-fields` 透传蜘蛛返回的请求头。
+- **引擎决策 `EnginePlanner.decide`**：AVPlayer 优先；探测到 AVPlayer 明确不支持时，在「自动回退 libmpv」开启且 libmpv 可用时改走 libmpv，否则给出明确拦截文案；`forced` 可强制任一引擎。
+- **自动回退触发点**：探测阶段（MKV / FLV / TS 容器、Dolby Vision、无参数集 hev1、设备不支持的 AV1 / VP9 / VVC、非 HDR 设备播 HDR、HLS 主清单同类问题）；运行期（`item FAILED`、`FailedToPlayToEndTime`）；起播看门狗（AVPlayer 25 秒未就绪）。
+- **手动切换**：播放页「更多」菜单底部「切换到 libmpv / 切回 AVPlayer」；错误层新增「用 libmpv 播放」；设置页新增「自动回退 libmpv」「优先使用 libmpv 内核」开关。libmpv 模式下进度条、倍速、长按 2x、双击快进快退、亮度 / 音量手势与观看进度保存、切集全部适配；`keep-open=yes` 播完保留最后一帧。
+
+### 2. CI 实测结果（v1.9.0，run 52787821595，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（SwiftPM `MPVKit 1.1.1` 解析 + `build-spm` 缓存） |
+| 纯逻辑断言 | **120 条全部 PASS，0 FAIL**（新增 11 条：9 条 `EnginePlanner` 决策 + `MPV.linked-and-init` + `MPV.api-version`） |
+| libmpv 自检 | `SELFTEST mpv = api=2.6 version=mpv v0.42.0-dirty` |
+| libmpv 播放探针 | `engine: mpv start … reason=forced-mpv` → `mpv: file loaded dur=6.0 mem=113MB`，截图可见末帧画面，GL 渲染正常 |
+| AVPlayer 播放探针 | `engine: avplayer reason=avplayer` → `item ready dur=6.0 mem=40MB`，顶栏 AirPlay 按钮显示正常 |
+| UI 探针 | 10 页全部 `ALIVE`、截图 10/10 通过、0 崩溃 |
+| 断言门禁 | 新增「Verify self-test assertions」：`all assertions passed: 120`（放在 IPA 上传之后，断言失败会让 run 变红但产物仍可下载） |
+| 设备包 | `1.9.0(13)`，35,979,841 bytes；96 framework（新增 Libmpv / Libavcodec / Libavformat / Libavutil / Libswscale / Libswresample / Libavfilter / Libplacebo / Libass / Libdav1d / Libdovi / Libbluray / Libshaderc_combined 等 23 个 MPVKit 组件）；显示名 VBoxTV + AppIcon |
+
+排障：run 48 `mpv_client_api_version` 返回类型不匹配（`UInt64` → `UInt`）；run 49 5 条 `EnginePlanner` 断言失败（`decide` 只看 `raw.problem`，改为内部用 `MP4RawInspector.evaluateRaw` 补算），同时发现冒烟步骤 `continue-on-error` 会掩盖断言失败，因此新增断言门禁；run 50 全绿。报告：`dist/v1.9.0-自检报告.md`、`dist/ui-probe-v1.9.0/`。
 
 ## v1.8.0：解码器层 MP4 盒探测 + hev1→hvc1 中继、伪横屏（彻底去掉窗口旋转）、玻璃 UI
 

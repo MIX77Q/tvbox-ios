@@ -1,0 +1,5 @@
+ROTATE-PROBE enter landscape: sceneOrientation=1 mask=2
+ROTATE-PROBE after enter: sceneOrientation=3 mask=24
+ROTATE-PROBE after return portrait: sceneOrientation=1 mask=2
+ROTATE-PROBE after dismiss: sceneOrientation=1 mask=2
+com.example.tvbox: 47707
