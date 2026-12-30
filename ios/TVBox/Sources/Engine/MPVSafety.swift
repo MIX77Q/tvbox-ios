@@ -30,6 +30,7 @@ enum MPVSafety {
 
     /// 启用 libmpv 时实际使用的内核：等级 ≥ 1 时硬解统一改为软解
     static func effectiveKind(requested: PlayerEngineKind, level: Int) -> PlayerEngineKind {
+        guard requested.usesMPV else { return requested }
         if normalize(level) >= 1 { return .mpvSoft }
         return requested
     }
