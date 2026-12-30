@@ -81,16 +81,20 @@ struct PlayerView: View {
     @State private var showEpisodes = false
     @State private var landscape = false
 
-    // 双内核：AVPlayer 主引擎（画中画 / AirPlay 2）+ libmpv 自动回退
+    // 多内核：AVPlayer 主引擎（画中画 / AirPlay 2）+ libmpv 硬解 + libmpv 软解，自动回退链
     @State private var backend: PlayerBackend = .avplayer
     @State private var mpvController: MPVPlayerController?
+    @State private var activeMPVKind: PlayerEngineKind = .mpv
     @State private var forcedEngine: PlayerEngineKind? = nil
     @State private var avFallbackTried = false
+    @State private var mpvSoftTried = false
     @State private var currentPlayURL: URL?
     @State private var currentHeaders: [String: String] = [:]
     @State private var fallbackTask: Task<Void, Never>?
     @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
-    @AppStorage("player.preferMPV") private var preferMPV = false
+    @AppStorage("player.engine") private var enginePreference = "auto"
+    @AppStorage("player.preferMPV") private var preferMPVLegacy = false
+    @Environment(\.scenePhase) private var scenePhase
 
     // 交互增强
     @State private var controlsLocked = false
@@ -129,9 +133,25 @@ struct PlayerView: View {
         _currentIndex = State(initialValue: request.episodeIndex)
         _landscape = State(initialValue: initialLandscape)
         _forcedEngine = State(initialValue: initialBackend)
-        if initialBackend == .mpv {
+        if let initialBackend = initialBackend, initialBackend.usesMPV {
             _backend = State(initialValue: .mpv)
+            _activeMPVKind = State(initialValue: initialBackend)
         }
+    }
+
+    /// 设置页保存的内核偏好（兼容旧版 `player.preferMPV` 开关）
+    private var preferredEngine: PlayerEngineKind? {
+        if let pref = EnginePreference(rawValue: enginePreference) {
+            if pref == .auto, preferMPVLegacy { return .mpv }
+            return pref.engine
+        }
+        return preferMPVLegacy ? .mpv : nil
+    }
+
+    /// 播放页菜单里显示的当前内核偏好（手动切换优先于设置页偏好）
+    private var currentPreference: EnginePreference {
+        if let forced = forcedEngine { return EnginePreference(engine: forced) }
+        return EnginePreference(engine: preferredEngine)
     }
 
     private var canNextEpisode: Bool {
@@ -197,6 +217,11 @@ struct PlayerView: View {
                     .transition(.opacity)
             }
 
+            if showEpisodes, errorText == nil {
+                episodePanel
+                    .zIndex(10)
+            }
+
                 HiddenVolumeView(box: volumeBox)
                     .frame(width: 80, height: 24)
                     .opacity(0.01)
@@ -214,6 +239,7 @@ struct PlayerView: View {
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.16), value: hud)
+        .animation(.easeOut(duration: 0.2), value: showEpisodes)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
@@ -222,6 +248,13 @@ struct PlayerView: View {
             beginIfNeeded()
         }
         .onDisappear { cleanup() }
+        .onChange(of: landscape) { _ in
+            // 进入 / 退出全屏后重新测量安全区（灵动岛 / 底部指示条映射到左右内边距）
+            DispatchQueue.main.async { measureSafeInsets() }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { measureSafeInsets() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
             handleEnded()
@@ -239,7 +272,6 @@ struct PlayerView: View {
                   AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
             player.pause()
         }
-        .sheet(isPresented: $showEpisodes) { episodeSheet }
     }
 
     // MARK: - 控制层
@@ -272,7 +304,7 @@ struct PlayerView: View {
                     .foregroundColor(.white)
                     .lineLimit(1)
                 if !request.episodeName.isEmpty {
-                    Text(backend == .mpv ? "\(request.episodeName) · libmpv" : request.episodeName)
+                    Text(backend == .mpv ? "\(request.episodeName) · \(activeMPVKind.label)" : request.episodeName)
                         .font(.system(size: 12))
                         .foregroundColor(.white.opacity(0.72))
                         .lineLimit(1)
@@ -296,8 +328,9 @@ struct PlayerView: View {
             }
             PlayerCircleButton(icon: "lock.open", size: 38) { lockControls() }
         }
-        .padding(.leading, 14 + (landscape ? notchTop : 0))
-        .padding(.trailing, 14 + (landscape ? notchBottom : 0))
+        // 伪横屏是顺时针旋转 90°：原屏幕顶部（灵动岛 / 刘海）落到右侧，底部（Home 指示条）落到左侧
+        .padding(.leading, 14 + (landscape ? notchBottom : 0))
+        .padding(.trailing, 14 + (landscape ? notchTop : 0))
         .padding(.top, 8 + (landscape ? 0 : notchTop))
         .padding(.bottom, 34)
         .background(
@@ -328,12 +361,17 @@ struct PlayerView: View {
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 6) {
+        // 横屏时物理宽度只有竖屏高度（约 390pt），去掉左右安全区后可用宽度更窄：
+        // 改用紧凑尺寸（图标 34pt / 间距 6pt / 选集只留图标），避免按钮被挤压或溢出。
+        let compact = landscape
+        let btnSize: CGFloat = compact ? 34 : 40
+        let gap: CGFloat = compact ? 6 : 10
+        return VStack(spacing: compact ? 4 : 6) {
             HStack(spacing: 8) {
                 Text(playerTimeText(isScrubbing ? scrubValue : currentTime))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundColor(.white)
-                    .frame(width: 48, alignment: .leading)
+                    .frame(width: compact ? 42 : 48, alignment: .leading)
                 PlayerProgressBar(
                     value: isScrubbing ? scrubValue : currentTime,
                     duration: duration,
@@ -354,56 +392,42 @@ struct PlayerView: View {
                 Text(playerTimeText(duration))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundColor(.white.opacity(0.75))
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: compact ? 42 : 48, alignment: .trailing)
             }
 
-            HStack(spacing: 10) {
-                barButton(icon: isPlaying ? "pause.fill" : "play.fill", size: 40) {
+            HStack(spacing: gap) {
+                barButton(icon: isPlaying ? "pause.fill" : "play.fill", size: btnSize) {
                     togglePlay()
                 }
 
                 if queue != nil {
-                    barButton(icon: "forward.end.fill", size: 40, enabled: canNextEpisode) {
+                    barButton(icon: "forward.end.fill", size: btnSize, enabled: canNextEpisode) {
                         nextEpisode()
                     }
                 }
 
                 Spacer(minLength: 0)
 
-                speedMenu
+                speedMenu(compact: compact)
 
                 if queue != nil {
-                    Button {
-                        showEpisodes = true
-                        hideTask?.cancel()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "list.bullet").font(.system(size: 13, weight: .semibold))
-                            Text("选集").font(.system(size: 13, weight: .semibold))
-                        }
-                        .foregroundColor(.white)
-                        .frame(height: 38)
-                        .padding(.horizontal, 9)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
+                    episodeButton(compact: compact)
                 }
 
-                moreMenu
+                moreMenu(compact: compact)
 
                 PlayerCircleButton(
                     icon: landscape ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                    size: 38
+                    size: compact ? 34 : 38
                 ) {
                     toggleOrientation()
                 }
             }
         }
-        .padding(.leading, 14 + (landscape ? notchTop : 0))
-        .padding(.trailing, 14 + (landscape ? notchBottom : 0))
+        .padding(.leading, 14 + (landscape ? notchBottom : 0))
+        .padding(.trailing, 14 + (landscape ? notchTop : 0))
         .padding(.bottom, 10 + (landscape ? 0 : notchBottom))
-        .padding(.top, 40)
+        .padding(.top, compact ? 28 : 40)
         .background(
             LinearGradient(colors: [Color.black.opacity(0.0), Color.black.opacity(0.76)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: .bottom)
@@ -413,15 +437,37 @@ struct PlayerView: View {
     private func barButton(icon: String, size: CGFloat = 40, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: size > 38 ? 17 : 15, weight: .semibold))
                 .foregroundColor(enabled ? .white : .white.opacity(0.3))
                 .frame(width: size, height: size)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle(scale: 0.9))
         .disabled(!enabled)
     }
 
-    private var speedMenu: some View {
+    private func episodeButton(compact: Bool) -> some View {
+        Button {
+            openEpisodePanel()
+        } label: {
+            if compact {
+                PlayerCircleIcon(icon: "list.bullet", size: 34)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "list.bullet").font(.system(size: 13, weight: .semibold))
+                    Text("选集").font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .frame(height: 38)
+                .padding(.horizontal, 9)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+            }
+        }
+        .buttonStyle(PressScaleButtonStyle(scale: 0.92))
+    }
+
+    private func speedMenu(compact: Bool = false) -> some View {
         Menu {
             ForEach(speedOptions, id: \.self) { value in
                 Button {
@@ -436,16 +482,16 @@ struct PlayerView: View {
             }
         } label: {
             Text(speedLabel(speed))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: compact ? 13 : 14, weight: .semibold).monospacedDigit())
                 .foregroundColor(.white)
-                .frame(height: 38)
-                .padding(.horizontal, 9)
+                .frame(height: compact ? 34 : 38)
+                .padding(.horizontal, compact ? 7 : 9)
                 .background(Capsule().fill(Color.white.opacity(0.14)))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
         }
     }
 
-    private var moreMenu: some View {
+    private func moreMenu(compact: Bool = false) -> some View {
         Menu {
             Button {
                 fillVideo.toggle()
@@ -505,21 +551,36 @@ struct PlayerView: View {
 
             Divider()
 
-            if backend == .mpv {
-                Button {
-                    switchEngine(to: .avplayer)
-                } label: {
-                    Label("当前 libmpv · 切回 AVPlayer（画中画 / AirPlay）", systemImage: "airplayvideo")
+            Menu {
+                ForEach(EnginePreference.allCases) { pref in
+                    Button {
+                        switchEngine(to: pref.engine)
+                    } label: {
+                        if pref == currentPreference {
+                            Label(pref.label, systemImage: "checkmark")
+                        } else {
+                            Text(pref.label)
+                        }
+                    }
                 }
-            } else {
+            } label: {
+                Label("播放内核：\(currentPreference.label)", systemImage: "cpu")
+            }
+
+            if backend == .avplayer {
                 Button {
                     switchEngine(to: .mpv)
                 } label: {
-                    Label("当前 AVPlayer · 切换到 libmpv", systemImage: "cpu")
+                    Label("改用 libmpv 硬解重播", systemImage: "bolt.fill")
+                }
+                Button {
+                    switchEngine(to: .mpvSoft)
+                } label: {
+                    Label("改用 libmpv 软解重播", systemImage: "ladybug")
                 }
             }
         } label: {
-            PlayerCircleIcon(icon: "ellipsis", size: 38)
+            PlayerCircleIcon(icon: "ellipsis", size: compact ? 34 : 38)
         }
     }
 
@@ -586,35 +647,88 @@ struct PlayerView: View {
         .padding(.horizontal, 24)
     }
 
-    private var episodeSheet: some View {
-        NavigationStack {
-            ScrollView(showsIndicators: false) {
-                if let queue = queue {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        ForEach(Array(queue.episodes.enumerated()), id: \.offset) { entry in
-                            Button {
-                                showEpisodes = false
-                                Task { await switchEpisode(to: entry.offset) }
-                            } label: {
-                                EpisodeTile(title: entry.element.name, highlighted: entry.offset == currentIndex)
-                            }
-                            .buttonStyle(.plain)
-                        }
+    // MARK: - 选集面板（播放页内嵌，横竖屏都随画面旋转，不再用 portrait sheet）
+
+    private var episodePanel: some View {
+        ZStack(alignment: landscape ? .trailing : .bottom) {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { closeEpisodePanel() }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("选集")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(.white)
+                        Text("共 \(queue?.episodes.count ?? 0) 集 · 当前第 \(currentIndex + 1) 集")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.62))
                     }
-                    .padding(16)
+                    Spacer(minLength: 0)
+                    Button {
+                        closeEpisodePanel()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.9))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+
+                ScrollView(showsIndicators: false) {
+                    if let queue = queue {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(Array(queue.episodes.enumerated()), id: \.offset) { entry in
+                                Button {
+                                    closeEpisodePanel()
+                                    Task { await switchEpisode(to: entry.offset) }
+                                } label: {
+                                    EpisodeTile(title: entry.element.name, highlighted: entry.offset == currentIndex)
+                                }
+                                .buttonStyle(PressScaleButtonStyle(scale: 0.95))
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+                    }
                 }
             }
-            .background(Color(hex: 0x0B0C0F).ignoresSafeArea())
-            .navigationTitle("选集")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { showEpisodes = false }
-                }
+            .frame(width: landscape ? 420 : nil, height: landscape ? nil : 440)
+            .frame(maxWidth: landscape ? 420 : .infinity, maxHeight: landscape ? .infinity : 440, alignment: .top)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay(shape.fill(Color(hex: 0x0B0E15).opacity(0.72)))
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.9))
+                    .shadow(color: Color.black.opacity(0.45), radius: 24, y: 8)
             }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(landscape ? 14 : 12)
+            .transition(.move(edge: landscape ? .trailing : .bottom))
         }
-        .presentationDetents([.medium, .large])
-        .preferredColorScheme(.dark)
+        .ignoresSafeArea()
+    }
+
+    private func openEpisodePanel() {
+        hideTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) {
+            showEpisodes = true
+        }
+    }
+
+    private func closeEpisodePanel() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            showEpisodes = false
+        }
+        scheduleHideControls()
     }
 
     // MARK: - 生命周期
@@ -697,17 +811,19 @@ struct PlayerView: View {
         fallbackTask?.cancel()
         fallbackTask = nil
         avFallbackTried = false
+        mpvSoftTried = false
         currentPlayURL = url
         currentHeaders = req.headers
         playToken = UUID()
         let token = playToken
-        let forced: PlayerEngineKind? = forcedEngine ?? (preferMPV ? .mpv : nil)
+        let forced: PlayerEngineKind? = forcedEngine ?? preferredEngine
         Diag.stage("probe")
         Diag.log("play start: \(Diag.shortURL(cleanedURL)) headers=\(req.headers.keys.sorted().joined(separator: ",")) episode=\(req.episodeName) speed=\(speed) forced=\(forced?.rawValue ?? "auto")")
 
-        // 强制 libmpv（设置 / 手动切换 / 自检探针）：不经 AVFoundation 探测，直接交给 mpv
-        if forced == .mpv, MPVProbe.available {
-            startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: "forced-mpv", isFallback: false)
+        // 强制 libmpv（设置偏好 / 手动切换 / 自检探针）：不经 AVFoundation 探测，直接交给 mpv（硬解或软解）
+        if let forced = forced, forced.usesMPV, MPVProbe.available {
+            Diag.log("engine: forced \(forced.rawValue)")
+            startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, kind: forced, reason: "forced-\(forced.rawValue)", isFallback: false)
             return
         }
 
@@ -727,9 +843,9 @@ struct PlayerView: View {
                         errorText = blocked + "\n\n（探测信息已写入诊断日志：设置 → 诊断日志）"
                         return
                     }
-                    if decision.engine == .mpv {
-                        Diag.log("engine: hls -> libmpv reason=\(decision.reason)")
-                        startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: decision.reason, isFallback: true)
+                    if decision.engine.usesMPV {
+                        Diag.log("engine: hls -> \(decision.engine.rawValue) reason=\(decision.reason)")
+                        startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, kind: decision.engine, reason: decision.reason, isFallback: true)
                         return
                     }
                     startItem(req, url: url, resumeFrom: resumeFrom, is4K: probe.is4K, headers: req.headers)
@@ -780,9 +896,9 @@ struct PlayerView: View {
                 errorText = blocked + "\n\n（编码信息已写入诊断日志：设置 → 诊断日志）"
                 return
             }
-            if decision.engine == .mpv {
-                Diag.log("engine: box/probe -> libmpv reason=\(decision.reason)")
-                startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, reason: decision.reason, isFallback: true)
+            if decision.engine.usesMPV {
+                Diag.log("engine: box/probe -> \(decision.engine.rawValue) reason=\(decision.reason)")
+                startMPV(url: url, headers: req.headers, resumeFrom: resumeFrom, kind: decision.engine, reason: decision.reason, isFallback: true)
                 return
             }
             Diag.log("engine: avplayer reason=\(decision.reason) 4k=\(raw.is4K || probe.is4K) mem=\(Int(Diag.memoryFootprintMB()))MB")
@@ -829,10 +945,10 @@ struct PlayerView: View {
         startFallbackWatchdog(token: playToken, episode: req.episodeName)
     }
 
-    // MARK: - 双内核：libmpv 回退与手动切换
+    // MARK: - 多内核：libmpv 硬解 / 软解回退与手动切换
 
     @MainActor
-    private func startMPV(url: URL, headers: [String: String], resumeFrom: Double?, reason: String, isFallback: Bool) {
+    private func startMPV(url: URL, headers: [String: String], resumeFrom: Double?, kind: PlayerEngineKind, reason: String, isFallback: Bool) {
         fallbackTask?.cancel()
         fallbackTask = nil
         statusObservation?.invalidate()
@@ -848,8 +964,14 @@ struct PlayerView: View {
         selectedAudio = nil
         selectedSubtitle = nil
         backend = .mpv
+        activeMPVKind = kind
+        // 硬解 / 软解切换需要按对应 hwdec 重新创建实例
+        if let existing = mpvController, existing.hardwareDecode != kind.hardwareDecode {
+            existing.shutdown()
+            mpvController = nil
+        }
         if mpvController == nil {
-            let controller = MPVPlayerController()
+            let controller = MPVPlayerController(hardwareDecode: kind.hardwareDecode)
             bindMPVCallbacks(controller)
             mpvController = controller
         }
@@ -859,15 +981,17 @@ struct PlayerView: View {
         isPlaying = false
         bufferedTime = 0
         Diag.stage("mpv-start")
-        Diag.log("engine: mpv start \(Diag.shortURL(url.absoluteString)) reason=\(reason) startAt=\(resumeFrom.map { String(format: "%.1f", $0) } ?? "-") headers=\(headers.keys.sorted().joined(separator: ",")) fallback=\(isFallback) mem=\(Int(Diag.memoryFootprintMB()))MB")
-        mpvController?.load(url: url.absoluteString, headers: headers, startAt: resumeFrom)
+        Diag.log("engine: mpv start \(Diag.shortURL(url.absoluteString)) kind=\(kind.rawValue) hwdec=\(MPVDecodeConfig.currentHwdec(hardware: kind.hardwareDecode)) reason=\(reason) startAt=\(resumeFrom.map { String(format: "%.1f", $0) } ?? "-") headers=\(headers.keys.sorted().joined(separator: ",")) fallback=\(isFallback) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        mpvController?.load(url: url.absoluteString, headers: headers, startAt: resumeFrom, paused: false)
         scheduleHideControls()
+        startMPVWatchdog(token: playToken, kind: kind)
     }
 
     @MainActor
     private func bindMPVCallbacks(_ controller: MPVPlayerController) {
-        controller.onTime = { position, duration in
-            guard self.backend == .mpv else { return }
+        // 闭包里校验 controller 身份，避免切换内核 / 重播后旧实例的延迟事件串进来
+        controller.onTime = { [weak controller] position, duration in
+            guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
             if !self.isScrubbing, position.isFinite {
                 let value = max(0, position)
                 self.currentTime = value
@@ -878,8 +1002,8 @@ struct PlayerView: View {
                 self.duration = duration
             }
         }
-        controller.onState = { playing, buffering in
-            guard self.backend == .mpv else { return }
+        controller.onState = { [weak controller] playing, buffering in
+            guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
             self.isPlaying = playing
             self.isBuffering = buffering
             if playing, !buffering {
@@ -887,50 +1011,75 @@ struct PlayerView: View {
                 self.scheduleHideControls()
             }
         }
-        controller.onFileLoaded = { duration in
-            guard self.backend == .mpv else { return }
+        controller.onFileLoaded = { [weak controller] duration in
+            guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
+            self.fallbackTask?.cancel()
+            self.fallbackTask = nil
             self.loading = false
+            self.isBuffering = false
             if duration.isFinite, duration > 0 { self.duration = duration }
-            self.mpvController?.setSpeed(self.speed)
-            Diag.log("mpv: file loaded dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            controller.setSpeed(self.speed)
+            Diag.log("mpv: file loaded kind=\(self.activeMPVKind.rawValue) dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
             self.scheduleHideControls()
         }
-        controller.onEnded = {
-            guard self.backend == .mpv else { return }
+        controller.onEnded = { [weak controller] in
+            guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
             self.handleEnded()
         }
-        controller.onError = { message in
-            guard self.backend == .mpv else { return }
+        controller.onError = { [weak controller] message in
+            guard self.backend == .mpv, let controller = controller, self.mpvController === controller else { return }
             self.loading = false
-            self.errorText = "libmpv 无法播放：\(message)"
-            Diag.log("mpv: error \(message)")
+            self.isBuffering = false
+            Diag.log("mpv: error kind=\(self.activeMPVKind.rawValue) \(message)")
+            if self.tryFallbackToMPVSoft(reason: "mpv-error") { return }
+            self.errorText = "\(self.activeMPVKind.label) 无法播放：\(message)"
         }
     }
 
-    /// 从 libmpv 切回 AVPlayer 时释放 mpv 实例与 GL 视图。
+    /// 释放 mpv 实例与 GL 视图（切回 AVPlayer / 手动更换内核时调用）。
     @MainActor
     private func teardownMPVIfNeeded() {
         guard mpvController != nil || backend == .mpv else { return }
+        fallbackTask?.cancel()
+        fallbackTask = nil
         mpvController?.shutdown()
         mpvController = nil
         backend = .avplayer
+        activeMPVKind = .mpv
         isBuffering = false
         isPlaying = false
     }
 
-    /// AVPlayer 运行期失败 / 起播超时：在开启自动回退时切到 libmpv 并尽量从当前位置续播。
+    /// AVPlayer 运行期失败 / 起播超时：在开启自动回退时切到 libmpv（硬解优先）并尽量从当前位置续播。
     @MainActor
     @discardableResult
     private func tryFallbackToMPV(reason: String) -> Bool {
         guard backend == .avplayer, autoFallbackMPV, MPVProbe.available, !avFallbackTried,
               forcedEngine != .avplayer, let url = currentPlayURL else { return false }
         avFallbackTried = true
+        mpvSoftTried = false
         fallbackTask?.cancel()
         fallbackTask = nil
         let position = currentTime > 1 ? currentTime : (request.resumeFrom ?? 0)
-        Diag.log("engine: fallback avplayer -> mpv reason=\(reason) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
-        showHUD(.text(icon: "arrow.triangle.2.circlepath", text: "AVPlayer 无法播放，改用 libmpv"), autoHide: 2.4)
-        startMPV(url: url, headers: currentHeaders, resumeFrom: position > 1 ? position : nil, reason: "fallback:\(reason)", isFallback: true)
+        Diag.log("engine: fallback avplayer -> mpv-hw reason=\(reason) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        showHUD(.text(icon: "arrow.triangle.2.circlepath", text: "AVPlayer 无法播放，改用 libmpv 硬解"), autoHide: 2.4)
+        startMPV(url: url, headers: currentHeaders, resumeFrom: position > 1 ? position : nil, kind: .mpv, reason: "fallback:\(reason)", isFallback: true)
+        return true
+    }
+
+    /// libmpv 硬解出错 / 起播超时：自动降级到 libmpv 纯软解，尽量从当前位置续播。
+    @MainActor
+    @discardableResult
+    private func tryFallbackToMPVSoft(reason: String) -> Bool {
+        guard backend == .mpv, activeMPVKind == .mpv, autoFallbackMPV, MPVProbe.available, !mpvSoftTried,
+              forcedEngine != .mpvSoft, let url = currentPlayURL else { return false }
+        mpvSoftTried = true
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        let position = currentTime > 1 ? currentTime : (request.resumeFrom ?? 0)
+        Diag.log("engine: fallback mpv-hw -> mpv-soft reason=\(reason) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        showHUD(.text(icon: "cpu", text: "硬解异常，改用 libmpv 软解"), autoHide: 2.4)
+        startMPV(url: url, headers: currentHeaders, resumeFrom: position > 1 ? position : nil, kind: .mpvSoft, reason: "fallback:\(reason)", isFallback: true)
         return true
     }
 
@@ -948,13 +1097,29 @@ struct PlayerView: View {
     }
 
     @MainActor
-    private func switchEngine(to target: PlayerEngineKind) {
+    private func startMPVWatchdog(token: UUID, kind: PlayerEngineKind) {
+        fallbackTask?.cancel()
+        guard autoFallbackMPV, kind == .mpv else { return }
+        fallbackTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 18_000_000_000)
+            guard !Task.isCancelled, token == playToken, backend == .mpv, loading else { return }
+            Diag.log("engine: mpv hw start timeout (t=\(String(format: "%.1f", currentTime)) episode=\(request.episodeName))")
+            _ = tryFallbackToMPVSoft(reason: "hw-timeout")
+        }
+    }
+
+    /// 手动切换内核：`nil` = 自动选择；`.avplayer` / `.mpv` 硬解 / `.mpvSoft` 软解。
+    @MainActor
+    private func switchEngine(to target: PlayerEngineKind?) {
         let position = currentTime > 1 ? currentTime : (request.resumeFrom ?? 0)
         forcedEngine = target
         avFallbackTried = false
-        Diag.log("engine: manual switch -> \(target.rawValue) pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
-        if target == .avplayer { teardownMPVIfNeeded() }
-        showHUD(.text(icon: "cpu", text: target == .mpv ? "已切换到 libmpv 内核" : "已切换到 AVPlayer 内核"), autoHide: 1.4)
+        mpvSoftTried = false
+        Diag.log("engine: manual switch -> \(target?.rawValue ?? "auto") pos=\(Int(position)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        if target?.usesMPV != true || backend == .mpv {
+            teardownMPVIfNeeded()
+        }
+        showHUD(.text(icon: "cpu", text: "已切换到 \(target?.label ?? "自动选择")"), autoHide: 1.4)
         loadAndPlay(request, resumeFrom: position > 1 ? position : nil)
     }
 
@@ -1345,7 +1510,7 @@ struct PlayerView: View {
     private func scheduleHideControls() {
         hideTask?.cancel()
         // UI 自检模式：保持控制条可见，方便截图检查
-        guard SelfTest.probePage != "player", SelfTest.probePage != "player-land" else { return }
+        guard !(SelfTest.probePage?.hasPrefix("player") ?? false) else { return }
         guard isPlaying, errorText == nil else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_600_000_000)
@@ -1361,9 +1526,18 @@ struct PlayerView: View {
     @MainActor
     private func toggleOrientation() {
         // 伪横屏：不旋转 App 窗口，只旋转播放页内容；彻底避免退全屏/返回后底层页面被缩放或残留横屏。
+        let target = !landscape
         withAnimation(.easeInOut(duration: 0.22)) {
-            landscape.toggle()
+            landscape = target
         }
+        showHUD(
+            .text(
+                icon: target ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+                text: target ? "全屏横屏" : "竖屏播放"
+            ),
+            autoHide: 1.0
+        )
+        DispatchQueue.main.async { measureSafeInsets() }
         scheduleHideControls()
     }
 
@@ -1395,6 +1569,7 @@ struct PlayerView: View {
         fallbackTask?.cancel()
         fallbackTask = nil
         let wasMPV = backend == .mpv
+        let finalEngine = wasMPV ? activeMPVKind.rawValue : "avplayer"
         let finalPosition = wasMPV ? currentTime : player.currentTime().seconds
         let finalDuration = wasMPV ? duration : (player.currentItem?.duration.seconds ?? 0)
         mpvController?.shutdown()
@@ -1403,7 +1578,7 @@ struct PlayerView: View {
         saveProgress(of: request, position: finalPosition, duration: finalDuration)
         playToken = UUID()
         Diag.stage("idle")
-        Diag.log("play end: position=\(String(format: "%.0f", finalPosition.isFinite ? finalPosition : 0)) engine=\(wasMPV ? "mpv" : "avplayer") mem=\(Int(Diag.memoryFootprintMB()))MB")
+        Diag.log("play end: position=\(String(format: "%.0f", finalPosition.isFinite ? finalPosition : 0)) engine=\(finalEngine) mem=\(Int(Diag.memoryFootprintMB()))MB")
         hideTask?.cancel()
         hideTask = nil
         hudTask?.cancel()

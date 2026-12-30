@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 记录页：历史（带进度）与收藏，支持编辑多选删除。
+/// 记录页：历史（带进度）/ 收藏 / 追剧 三个分段；历史与收藏支持编辑多选删除，追剧由 `FollowingPanel` 自带筛选与编辑。
+/// v2.0.0 起底部导航不再保留「追剧」页签，追剧并入本页第三段。
 struct RecordsView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var settings: AppSettings
@@ -22,16 +23,24 @@ struct RecordsView: View {
     }
 
     private var isEmpty: Bool {
-        segment == 0 ? store.history.isEmpty : store.favorites.isEmpty
+        switch segment {
+        case 0: return store.history.isEmpty
+        case 1: return store.favorites.isEmpty
+        default: return store.follows.isEmpty
+        }
+    }
+
+    private var segmentTitles: [String] {
+        ["历史", "收藏", "追剧"]
     }
 
     var body: some View {
         NavigationStack(path: $path) {
             ZStack {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 VStack(spacing: 0) {
                     header
-                    SegmentedPill(items: ["历史", "收藏"], selection: $segment)
+                    SegmentedPill(items: segmentTitles, selection: $segment)
                         .padding(.horizontal, 16)
                         .padding(.top, 2)
                         .padding(.bottom, 6)
@@ -80,7 +89,8 @@ struct RecordsView: View {
                 .font(.system(size: 34, weight: .heavy, design: .rounded))
                 .foregroundColor(Palette.text)
             Spacer()
-            if !isEmpty {
+            // 追剧分段的筛选与编辑按钮在 FollowingPanel 内自带，这里只服务历史 / 收藏
+            if segment != 2, !isEmpty {
                 GlassCircleButton(systemName: editMode ? "checkmark" : "pencil") {
                     toggleEditMode()
                 }
@@ -98,10 +108,15 @@ struct RecordsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if segment == 0 {
+        switch segment {
+        case 0:
             historyContent
-        } else {
+        case 1:
             favoritesContent
+        default:
+            FollowingPanel(onOpenSettings: onOpenSettings, onOpen: { route in
+                path.append(route)
+            })
         }
     }
 

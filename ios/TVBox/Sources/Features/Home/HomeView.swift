@@ -69,7 +69,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             ZStack(alignment: .top) {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 pageContent
                 topBar
             }
@@ -220,11 +220,12 @@ struct HomeView: View {
                     HStack(spacing: 8) {
                         ForEach(categories) { category in
                             Button {
+                                Haptics.select()
                                 Task { await selectCategory(category.id) }
                             } label: {
                                 Chip(title: category.name, selected: category.id == selectedCategory)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressScaleButtonStyle(scale: 0.94))
                         }
                     }
                     .padding(.horizontal, 16)
@@ -250,7 +251,7 @@ struct HomeView: View {
                     } label: {
                         PosterCard(vod: vod)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.97))
                 }
             }
             .padding(.horizontal, 16)
@@ -290,7 +291,7 @@ struct HomeView: View {
                     .frame(height: 44)
                     .glassCapsule()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScaleButtonStyle(scale: 0.96))
 
                 Spacer(minLength: 4)
 
@@ -336,7 +337,7 @@ struct HomeView: View {
                                 } label: {
                                     sitePickRow(entry.element)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressScaleButtonStyle(scale: 0.98))
                                 if entry.offset < playableSites.count - 1 {
                                     Divider().padding(.leading, 44)
                                 }
@@ -347,7 +348,7 @@ struct HomeView: View {
                 }
                 .padding(16)
             }
-            .background(Palette.bg.ignoresSafeArea())
+            .background(PageBackground())
             .navigationTitle("切换源")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -533,7 +534,7 @@ struct HomeView: View {
                     .padding(.bottom, 24)
                 }
             }
-            .background(Palette.bg.ignoresSafeArea())
+            .background(PageBackground())
             .navigationTitle("全部站点")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

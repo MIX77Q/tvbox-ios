@@ -51,13 +51,12 @@ final class AppSettings: ObservableObject {
     }
 
     enum StartTab: String, CaseIterable, Identifiable {
-        case home, records, following, settings
+        case home, records, settings
         var id: String { rawValue }
         var label: String {
             switch self {
             case .home: return "首页"
             case .records: return "记录"
-            case .following: return "追剧"
             case .settings: return "设置"
             }
         }
@@ -88,7 +87,9 @@ final class AppSettings: ObservableObject {
     private init() {
         appearance = Appearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         accent = AccentChoice(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .blue
-        startTab = StartTab(rawValue: defaults.string(forKey: Keys.startTab) ?? "") ?? .home
+        let savedTab = defaults.string(forKey: Keys.startTab) ?? ""
+        // 旧版本把「追剧」作为底部页签，v2.0.0 起追剧并入记录页，旧的 following 迁移到 records
+        startTab = savedTab == "following" ? .records : (StartTab(rawValue: savedTab) ?? .home)
         let cols = defaults.integer(forKey: Keys.collectColumns)
         collectColumns = (cols == 2 || cols == 3) ? cols : 3
     }

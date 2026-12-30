@@ -89,7 +89,7 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 VStack(spacing: 0) {
                     topArea
                     content

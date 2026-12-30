@@ -247,8 +247,9 @@ jobs:
           run_page detail 14 -tvbox-ui-probe=detail
           run_page player 22 -tvbox-ui-probe=player
           run_page player-land 22 -tvbox-ui-probe=player-land
-          # libmpv 内核播放页探针（GL 渲染 + probe.mp4）
+          # libmpv 内核播放页探针（GL 渲染 + probe.mp4）：硬解 / 软解各跑一遍
           run_page player-mpv 26 -tvbox-ui-probe=player-mpv
+          run_page player-mpv-soft 26 -tvbox-ui-probe=player-mpv-soft
           run_page settings 12 -tvbox-ui-probe=settings
           run_page records 12 -tvbox-ui-probe=records
           run_page following 12 -tvbox-ui-probe=following
@@ -282,6 +283,8 @@ jobs:
               "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -80 || true
             echo "--- box probe summary ---"
             grep -a "box probe:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -6 || true
+            echo "--- multi-engine decisions ---"
+            grep -aE "engine: (forced|box/probe|hls|fallback|mpv start|manual)|mpv: (init|file loaded)" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -24 || true
             echo "--- orientation log ---"
             grep -a "orientation:" "$CONTAINER/Documents/TVBoxLogs/playback.log" | tail -12 || true
           fi

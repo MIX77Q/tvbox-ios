@@ -38,7 +38,7 @@ struct RouteDestinationView: View {
 
     private var missingView: some View {
         ZStack {
-            Palette.bg.ignoresSafeArea()
+            PageBackground()
             NoteView(icon: "questionmark.folder", title: "内容不存在", message: "配置源可能已被删除或刷新，请返回重试")
         }
     }

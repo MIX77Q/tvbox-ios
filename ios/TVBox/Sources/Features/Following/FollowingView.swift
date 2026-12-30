@@ -19,16 +19,13 @@ func weekdayLabels(_ days: [Int]) -> String {
     return "周" + names.joined(separator: "、")
 }
 
-/// 追剧页：按「本周 / 星期」筛选，展示更新排期与观看进度。
-struct FollowingView: View {
+/// 追剧面板（可嵌入）：按「本周 / 星期」筛选，展示更新排期与观看进度。
+/// v2.0.0 起底部不再保留「追剧」页签，追剧作为「记录」页的第三个分段展示；`FollowingView` 仅作为独立探针页保留。
+struct FollowingPanel: View {
     @EnvironmentObject private var store: AppStore
-    var onGoHome: () -> Void = {}
     var onOpenSettings: () -> Void = {}
-    var onSelectTab: (AppTab) -> Void = { _ in }
-    var onLive: () -> Void = {}
-    var onSearch: (String) -> Void = { _ in }
+    var onOpen: (Route) -> Void = { _ in }
 
-    @State private var path: [Route] = []
     @State private var selectedDay: Int? = nil
     @State private var editMode = false
     @State private var selected: Set<String> = []
@@ -57,90 +54,68 @@ struct FollowingView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            ZStack {
-                Palette.bg.ignoresSafeArea()
-                VStack(spacing: 0) {
-                    header
-                    if !store.follows.isEmpty {
-                        dayFilterRow
-                    }
-                    content
-                }
+        VStack(spacing: 0) {
+            if !store.follows.isEmpty {
+                filterBar
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .following, onSelect: onSelectTab, onLive: onLive)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 4)
+            content
+        }
+        .alert(item: $alertState) { item in
+            if let confirmTitle = item.confirmTitle, let action = item.action {
+                return Alert(
+                    title: Text(item.title),
+                    message: Text(item.message),
+                    primaryButton: .destructive(Text(confirmTitle)) { action() },
+                    secondaryButton: .cancel(Text("取消"))
+                )
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { RouteDestinationView(route: $0) }
-            .alert(item: $alertState) { item in
-                if let confirmTitle = item.confirmTitle, let action = item.action {
-                    return Alert(
-                        title: Text(item.title),
-                        message: Text(item.message),
-                        primaryButton: .destructive(Text(confirmTitle)) { action() },
-                        secondaryButton: .cancel(Text("取消"))
-                    )
-                }
-                return Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
-            }
-            .onChange(of: store.follows.count) { _ in
-                let ids = Set(store.follows.map { $0.id })
-                selected = selected.intersection(ids)
-                if store.follows.isEmpty {
-                    editMode = false
-                    selectedDay = nil
-                }
+            return Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
+        }
+        .onChange(of: store.follows.count) { _ in
+            let ids = Set(store.follows.map { $0.id })
+            selected = selected.intersection(ids)
+            if store.follows.isEmpty {
+                editMode = false
+                selectedDay = nil
             }
         }
     }
 
-    // MARK: - 顶栏与星期筛选
+    // MARK: - 星期筛选 + 编辑 / 清空
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text("追剧")
-                .font(.system(size: 34, weight: .heavy, design: .rounded))
-                .foregroundColor(Palette.text)
-            Spacer()
-            if !store.follows.isEmpty {
-                GlassCircleButton(systemName: editMode ? "checkmark" : "pencil") {
-                    editMode.toggle()
-                    if !editMode { selected = [] }
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                        selectedDay = nil
+                        Haptics.select()
+                    } label: {
+                        dayChip(title: "本周", active: selectedDay == nil, count: nil)
+                    }
+                    .buttonStyle(PressScaleButtonStyle(scale: 0.94))
+                    ForEach(1...7, id: \.self) { day in
+                        Button {
+                            selectedDay = (selectedDay == day) ? nil : day
+                            Haptics.select()
+                        } label: {
+                            dayChip(title: "周\(weekdayLabel(day))", active: selectedDay == day, count: dayCounts[day] ?? 0)
+                        }
+                        .buttonStyle(PressScaleButtonStyle(scale: 0.94))
+                    }
                 }
-                GlassCircleButton(systemName: "trash") {
-                    requestDelete()
-                }
+                .padding(.vertical, 4)
+            }
+            GlassCircleButton(systemName: editMode ? "checkmark" : "pencil", size: 36) {
+                editMode.toggle()
+                if !editMode { selected = [] }
+            }
+            GlassCircleButton(systemName: "trash", size: 36) {
+                requestDelete()
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
-    }
-
-    private var dayFilterRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button {
-                    selectedDay = nil
-                } label: {
-                    dayChip(title: "本周", active: selectedDay == nil, count: nil)
-                }
-                .buttonStyle(.plain)
-                ForEach(1...7, id: \.self) { day in
-                    Button {
-                        selectedDay = (selectedDay == day) ? nil : day
-                    } label: {
-                        dayChip(title: "周\(weekdayLabel(day))", active: selectedDay == day, count: dayCounts[day] ?? 0)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-        }
+        .padding(.bottom, 2)
     }
 
     private func dayChip(title: String, active: Bool, count: Int?) -> some View {
@@ -158,7 +133,7 @@ struct FollowingView: View {
         }
         .foregroundColor(active ? .white : Palette.text)
         .padding(.horizontal, 12)
-        .frame(height: 36)
+        .frame(height: 34)
         .background(Capsule().fill(active ? Palette.accent : Palette.card))
         .overlay(Capsule().strokeBorder(active ? Color.clear : Palette.stroke.opacity(0.6), lineWidth: 0.8))
     }
@@ -356,7 +331,36 @@ struct FollowingView: View {
             alertState = AlertState(title: "提示", message: "该追剧所属的配置或站点已不存在，请先到设置里恢复配置源。")
             return
         }
-        path.append(.detail(item.configID, item.siteKey, item.vodID))
+        onOpen(.detail(item.configID, item.siteKey, item.vodID))
+    }
+}
+
+/// 独立追剧页（仅用于 UI 探针截图 / 兼容旧入口；正常使用时追剧在「记录」页的分段中）。
+struct FollowingView: View {
+    @EnvironmentObject private var store: AppStore
+    var onOpenSettings: () -> Void = {}
+    @State private var path: [Route] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ZStack {
+                PageBackground()
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("追剧")
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .foregroundColor(Palette.text)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                    FollowingPanel(onOpenSettings: onOpenSettings, onOpen: { path.append($0) })
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { RouteDestinationView(route: $0) }
+        }
     }
 }
 
@@ -394,7 +398,7 @@ struct FollowEditorSheet: View {
 
     var body: some View {
         ZStack {
-            Palette.bg.ignoresSafeArea()
+            PageBackground()
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 10) {
                     Text("追剧 · \(name)")

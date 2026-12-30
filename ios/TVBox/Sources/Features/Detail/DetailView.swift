@@ -856,7 +856,7 @@ struct DetailView: View {
                 }
                 .padding(16)
             }
-            .background(Palette.bg.ignoresSafeArea())
+            .background(PageBackground())
             .navigationTitle("选择解析方式")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

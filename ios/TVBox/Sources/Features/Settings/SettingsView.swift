@@ -36,7 +36,7 @@ private struct SettingsPage<Content: View>: View {
 
     var body: some View {
         ZStack {
-            Palette.bg.ignoresSafeArea()
+            PageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 12) {
                     content
@@ -100,7 +100,7 @@ struct SettingsView: View {
             SettingEntry(id: "sources", icon: "play.circle.fill", tint: .blue, title: "点播", subtitle: "配置源、站点列表与引擎覆盖", target: .route(.sources)),
             SettingEntry(id: "live", icon: "play.tv.fill", tint: .green, title: "直播", subtitle: "直播源与频道", target: .action("live")),
             SettingEntry(id: "appearance", icon: "paintpalette.fill", tint: .orange, title: "外观设置", subtitle: "外观模式、主题色、收藏列数", target: .route(.appearance)),
-            SettingEntry(id: "playback", icon: "puzzlepiece.fill", tint: .blue, title: "播放设置", subtitle: "默认解析线路", target: .route(.playback)),
+            SettingEntry(id: "playback", icon: "puzzlepiece.fill", tint: .blue, title: "播放设置", subtitle: "默认解析线路与多内核选择", target: .route(.playback)),
             SettingEntry(id: "preference", icon: "slider.horizontal.3", tint: .teal, title: "偏好设置", subtitle: "默认启动页", target: .route(.preference)),
             SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", target: .route(.data)),
             SettingEntry(id: "cache", icon: "trash.fill", tint: .gray, title: "清除缓存", subtitle: "清理图片与网络请求缓存", target: .action("cache")),
@@ -131,7 +131,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("设置")
@@ -557,7 +557,7 @@ private struct SourcesSettingsView: View {
     private var addSheet: some View {
         NavigationStack {
             ZStack {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 VStack(alignment: .leading, spacing: 14) {
                     Text("配置地址")
                         .font(.system(size: 13, weight: .bold))
@@ -698,7 +698,7 @@ private struct AppearanceSettingsView: View {
                 SegmentedPill(items: ["2 列", "3 列"], selection: columnIndex)
             }
 
-            InfoCard(text: "「外观模式」控制整体深浅色；主题色会应用到按钮、进度条与选中态。修改后首页与记录页会按新设置重新渲染。")
+            InfoCard(text: "「外观模式」控制整体深浅色；深色模式使用更深的底色与更克制的玻璃高光 / 描边，避免夜间发灰与刺眼。主题色会应用到按钮、进度条与选中态。")
         }
     }
 }
@@ -709,7 +709,13 @@ private struct PlaybackSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("preferredParse") private var preferredParse = ""
     @AppStorage("player.autoFallbackMPV") private var autoFallbackMPV = true
-    @AppStorage("player.preferMPV") private var preferMPV = false
+    @AppStorage("player.engine") private var enginePreference = "auto"
+    @AppStorage("player.preferMPV") private var preferMPVLegacy = false
+
+    private var currentEnginePreference: EnginePreference {
+        if let pref = EnginePreference(rawValue: enginePreference) { return pref }
+        return preferMPVLegacy ? .mpv : .auto
+    }
 
     var body: some View {
         SettingsPage("播放设置") {
@@ -729,31 +735,23 @@ private struct PlaybackSettingsView: View {
 
             InfoCard(text: "播放地址不是 m3u8 / mp4 等直链时会弹出解析选择：可选用配置里的解析线路（type 1 的 JSON 解析会先尝试直接取直链，其余在网页中嗅探），或直接网页嗅探。默认解析线路会在列表里标出「默认」。")
 
-            GroupLabel(text: "播放内核（AVPlayer + libmpv 双引擎）")
+            GroupLabel(text: "播放内核（多内核自动选择）")
             VStack(spacing: 0) {
-                Toggle(isOn: $autoFallbackMPV) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("自动回退 libmpv")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(Palette.text)
-                        Text("AVPlayer 不支持的封装 / 编码（MKV、FLV、TS、AV1/VP9/VVC、Dolby Vision、无参数集 hev1 等），或 AVPlayer 打开失败、25 秒起播超时时，自动切换到 libmpv 内核继续播放。")
-                            .font(.system(size: 11))
-                            .foregroundColor(Palette.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(EnginePreference.allCases.enumerated()), id: \.element.id) { entry in
+                    engineRow(entry.element)
+                    if entry.offset < EnginePreference.allCases.count - 1 {
+                        Divider().padding(.leading, 44)
                     }
                 }
-                .tint(Palette.accent)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
 
                 Divider().padding(.leading, 14)
 
-                Toggle(isOn: $preferMPV) {
+                Toggle(isOn: $autoFallbackMPV) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("优先使用 libmpv 内核")
+                        Text("失败自动回退")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(Palette.text)
-                        Text("所有视频都先用 libmpv 播放（画中画 / AirPlay 2 不可用）；关闭时默认使用 AVPlayer，保留画中画与 AirPlay 2。")
+                        Text("自动选择时：AVPlayer 不支持的封装 / 编码（MKV、FLV、TS、AV1/VP9/VVC、Dolby Vision、无参数集 hev1 等），或 AVPlayer 打开失败、25 秒起播超时就切到 libmpv；libmpv 硬解启动失败 / 出错 / 18 秒未出画时再降级到 libmpv 软解。")
                             .font(.system(size: 11))
                             .foregroundColor(Palette.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -765,9 +763,38 @@ private struct PlaybackSettingsView: View {
             }
             .cardStyle(radius: 20)
 
-            InfoCard(text: "主引擎 AVPlayer 提供画中画（PiP）与 AirPlay 2（播放页顶栏的 AirPlay 按钮）。回退引擎 libmpv（MPVKit / mpv 0.42 + FFmpeg）负责 AVPlayer 解不了的封装与编码，以及运行期失败兜底；播放页「更多」里也可手动切换内核。\n\n4K / HDR 不做清晰度限制，按原始最高画质播放；MP4 直链会先解析容器盒（编码 / 位深 / HDR / 参数集），hev1 通过本机中继改写为 hvc1 后再交给 AVPlayer。")
-            InfoCard(text: "若播放异常，请到「设置 → 诊断日志」分享日志：日志里会记录 `box probe:`、`engine:`（引擎决策 / 回退原因）与 `mpv:` 事件。")
+            InfoCard(text: "自动选择（推荐）：AVPlayer 优先（保留画中画与 AirPlay 2），探测发现不支持时直接用 libmpv 硬解，硬解异常再降级 libmpv 软解。手动指定内核后不再自动切换，适合排障或固定偏好。\n\n4K / HDR 不做清晰度限制，按原始最高画质播放；MP4 直链会先解析容器盒（编码 / 位深 / HDR / 参数集），hev1 通过本机中继改写为 hvc1 后再交给 AVPlayer。")
+            InfoCard(text: "若播放异常，请到「设置 → 诊断日志」分享日志：日志里会记录 `box probe:`、`engine:`（内核选择 / 回退原因，如 fallback:mpv-error、fallback:hw-timeout）与 `mpv:` 事件。")
         }
+    }
+
+    private func engineRow(_ pref: EnginePreference) -> some View {
+        let selected = currentEnginePreference == pref
+        return Button {
+            Haptics.select()
+            enginePreference = pref.rawValue
+            if pref != .auto || preferMPVLegacy { preferMPVLegacy = false }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundColor(selected ? Palette.accent : Palette.tertiary)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pref.label)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(Palette.text)
+                    Text(pref.detail)
+                        .font(.system(size: 11))
+                        .foregroundColor(Palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func parseRow(name: String, title: String, subtitle: String) -> some View {
@@ -838,7 +865,7 @@ private struct PreferenceSettingsView: View {
             }
             .cardStyle(radius: 20)
 
-            InfoCard(text: "「默认启动页」决定每次打开 App 时先进入哪个页面：首页、记录、追剧或设置。")
+            InfoCard(text: "「默认启动页」决定每次打开 App 时先进入哪个页面：首页、记录或设置。追剧已并入「记录 → 追剧」分段。")
         }
     }
 }

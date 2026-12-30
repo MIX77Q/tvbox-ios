@@ -36,7 +36,7 @@ struct SiteView: View {
             if !activeFilters.isEmpty { filterBar }
             content
         }
-        .background(Palette.bg.ignoresSafeArea())
+        .background(PageBackground())
         .navigationTitle(site.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

@@ -10,7 +10,7 @@ enum SelfTest {
         ProcessInfo.processInfo.arguments.contains("-tvbox-selftest")
     }
 
-    /// `-tvbox-ui-probe=<page>`（detail / player / settings / records / following / search / live / rotate）；旧参数 `-tvbox-ui-probe` 等价 detail。
+    /// `-tvbox-ui-probe=<page>`（home / detail / player / player-land / player-mpv / player-mpv-soft / settings / records / following / search / live / rotate）；旧参数 `-tvbox-ui-probe` 等价 detail。
     static var probePage: String? {
         let args = ProcessInfo.processInfo.arguments
         if let raw = args.first(where: { $0.hasPrefix("-tvbox-ui-probe=") }) {
@@ -575,6 +575,34 @@ enum SelfTest {
             let hlsProbe = MediaProbe(videoCodec: "dvh1", width: 3840, height: 2160, transfer: "PQ", problem: "dolby")
             let hlsMPV = EnginePlanner.decide(raw: RawStreamProbe(), probe: hlsProbe, forced: nil, autoFallback: true, mpvAvailable: true)
             verify("EnginePlanner.hls-probe-mpv", hlsMPV.engine == .mpv && hlsMPV.reason == "dolby-vision", hlsMPV.reason)
+
+            // 16.1 多内核自动选择：AVPlayer -> libmpv 硬解 -> libmpv 软解 候选链
+            let chainAV = EnginePlanner.candidates(raw: cleanRaw, probe: cleanProbe, forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.chain-avplayer", chainAV == [.avplayer, .mpv, .mpvSoft], chainAV.map(\.rawValue).joined(separator: ","))
+            let chainMKV = EnginePlanner.candidates(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.chain-mkv", chainMKV == [.mpv, .mpvSoft], chainMKV.map(\.rawValue).joined(separator: ","))
+            let chainNoMPV = EnginePlanner.candidates(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: true, mpvAvailable: false)
+            verify("EnginePlanner.chain-no-mpv", chainNoMPV.isEmpty, chainNoMPV.map(\.rawValue).joined(separator: ","))
+            let chainNoFallback = EnginePlanner.candidates(raw: mkv, probe: MediaProbe(), forced: nil, autoFallback: false, mpvAvailable: true)
+            verify("EnginePlanner.chain-no-fallback", chainNoFallback.isEmpty)
+            let chainForcedAV = EnginePlanner.candidates(raw: mkv, probe: MediaProbe(), forced: .avplayer, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.chain-forced-avplayer", chainForcedAV == [.avplayer], chainForcedAV.map(\.rawValue).joined(separator: ","))
+            let chainForcedMPV = EnginePlanner.candidates(raw: cleanRaw, probe: cleanProbe, forced: .mpv, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.chain-forced-mpv", chainForcedMPV == [.mpv, .mpvSoft], chainForcedMPV.map(\.rawValue).joined(separator: ","))
+            let chainForcedSoft = EnginePlanner.candidates(raw: cleanRaw, probe: cleanProbe, forced: .mpvSoft, autoFallback: true, mpvAvailable: true)
+            verify("EnginePlanner.chain-forced-soft", chainForcedSoft == [.mpvSoft], chainForcedSoft.map(\.rawValue).joined(separator: ","))
+            let softDecision = EnginePlanner.decide(raw: cleanRaw, probe: cleanProbe, forced: .mpvSoft, autoFallback: false, mpvAvailable: true)
+            verify("EnginePlanner.forced-mpv-soft", softDecision.engine == .mpvSoft && softDecision.blockedMessage == nil, softDecision.reason)
+            let noMPVSoft = EnginePlanner.candidates(raw: cleanRaw, probe: cleanProbe, forced: .mpvSoft, autoFallback: true, mpvAvailable: false)
+            verify("EnginePlanner.chain-forced-soft-unavailable", noMPVSoft.isEmpty)
+            verify("EnginePreference.map", EnginePreference.auto.engine == nil && EnginePreference.avplayer.engine == .avplayer && EnginePreference.mpv.engine == .mpv && EnginePreference.mpvSoft.engine == .mpvSoft && EnginePreference(engine: nil) == .auto && EnginePreference(engine: .mpvSoft) == .mpvSoft)
+            verify("MPVDecodeConfig.hwdec", MPVDecodeConfig.hwdecValue(hardware: true, simulator: false) == "videotoolbox" && MPVDecodeConfig.hwdecValue(hardware: false, simulator: false) == "no" && MPVDecodeConfig.hwdecValue(hardware: true, simulator: true) == "no" && MPVDecodeConfig.hwdecValue(hardware: false, simulator: true) == "no")
+            verify("PlayerEngineKind.usesMPV", !PlayerEngineKind.avplayer.usesMPV && PlayerEngineKind.mpv.usesMPV && PlayerEngineKind.mpvSoft.usesMPV && PlayerEngineKind.mpv.hardwareDecode && !PlayerEngineKind.mpvSoft.hardwareDecode)
+
+            // 16.2 底部页签（追剧已并入记录页）
+            verify("AppTab.three-tabs", AppTab.allCases.map(\.rawValue) == ["home", "records", "settings"], AppTab.allCases.map(\.rawValue).joined(separator: ","))
+            verify("AppTab.no-following", !AppTab.allCases.map(\.title).contains("追剧"))
+            verify("StartTab.no-following", AppSettings.StartTab.allCases.map(\.rawValue) == ["home", "records", "settings"])
         }
         let mpvCheck = MPVProbe.selfCheck()
         emit("SELFTEST mpv = \(mpvCheck.detail)")

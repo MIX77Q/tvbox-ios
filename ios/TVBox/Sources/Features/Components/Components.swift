@@ -1,39 +1,74 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
-// MARK: - 调色板（浅色为主、随系统深浅色自适应）
+// MARK: - 调色板（浅色 / 深色自适应，深色模式使用更深的底色与更克制的玻璃高光）
 
 enum Palette {
     /// 半透明底色：让根容器的 `AppBackdrop` 渐变光斑透上来，页面整体呈现玻璃质感
     static let bg = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x0B0D14).withAlphaComponent(0.62)
-            : UIColor(hex: 0xF3F5FA).withAlphaComponent(0.58)
+            ? UIColor(hex: 0x06080D).withAlphaComponent(0.34)
+            : UIColor(hex: 0xF3F5FA).withAlphaComponent(0.48)
     })
     /// 卡片 / 胶囊的玻璃填充色（半透明，叠加在材质或背景上）
     static let card = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x1B1E25).withAlphaComponent(0.55)
+            ? UIColor(hex: 0x1A1F2A).withAlphaComponent(0.62)
             : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.58)
     })
     static let cardHi = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x272B33).withAlphaComponent(0.72)
+            ? UIColor(hex: 0x2A3140).withAlphaComponent(0.74)
             : UIColor(hex: 0xE8EBF1).withAlphaComponent(0.62)
     })
-    static let text = Color.adaptive(light: 0x14161B, dark: 0xF3F4F6)
-    static let secondary = Color.adaptive(light: 0x6B7280, dark: 0x9BA3AF)
-    static let tertiary = Color.adaptive(light: 0x9CA3AF, dark: 0x6B7280)
-    static let danger = Color.adaptive(light: 0xE5484D, dark: 0xFF6369)
+    static let text = Color.adaptive(light: 0x14161B, dark: 0xF4F5F8)
+    static let secondary = Color.adaptive(light: 0x6B7280, dark: 0xA2AABA)
+    static let tertiary = Color.adaptive(light: 0x9CA3AF, dark: 0x75808F)
+    static let danger = Color.adaptive(light: 0xE5484D, dark: 0xFF6B70)
     static var accent: Color { Color(hex: AppSettings.storedAccentHex) }
     static let stroke = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0xFFFFFF).withAlphaComponent(0.14)
+            ? UIColor(hex: 0xFFFFFF).withAlphaComponent(0.12)
             : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.55)
     })
 }
 
-/// 全 App 背景：柔和渐变 + 几团模糊光斑，给 `.ultraThinMaterial` 玻璃卡片提供可感知的透光层次。
+/// 玻璃组件的深浅色语义参数：集中管理高光 / 描边 / 阴影，避免深色模式下白色描边过亮、发灰。
+struct GlassTones {
+    let sheenTop: Double
+    let sheenBottom: Double
+    let strokeTop: Double
+    let strokeBottom: Double
+    let shadow: Double
+    let cardHighlightTop: Double
+    let cardHighlightBottom: Double
+    let accentGlow: Double
+
+    init(_ scheme: ColorScheme) {
+        if scheme == .dark {
+            sheenTop = 0.12
+            sheenBottom = 0.0
+            strokeTop = 0.26
+            strokeBottom = 0.05
+            shadow = 0.46
+            cardHighlightTop = 0.09
+            cardHighlightBottom = 0.015
+            accentGlow = 0.16
+        } else {
+            sheenTop = 0.30
+            sheenBottom = 0.0
+            strokeTop = 0.86
+            strokeBottom = 0.22
+            shadow = 0.12
+            cardHighlightTop = 0.40
+            cardHighlightBottom = 0.06
+            accentGlow = 0.10
+        }
+    }
+}
+
+/// 全 App 背景：柔和渐变 + 低开销的径向光斑（用 RadialGradient 代替大面积 blur，滚动与切页更跟手）。
 struct AppBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -41,27 +76,83 @@ struct AppBackdrop: View {
         ZStack {
             LinearGradient(
                 colors: colorScheme == .dark
-                    ? [Color(hex: 0x080A12), Color(hex: 0x10131F), Color(hex: 0x0A0C14)]
+                    ? [Color(hex: 0x05070C), Color(hex: 0x0B0F1B), Color(hex: 0x06070C)]
                     : [Color(hex: 0xEDF2FC), Color(hex: 0xF7F3FB), Color(hex: 0xEEF7F6)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            Circle()
-                .fill(Color(hex: 0x5B8CFF).opacity(colorScheme == .dark ? 0.34 : 0.42))
-                .frame(width: 360, height: 360)
-                .blur(radius: 70)
-                .offset(x: -130, y: -280)
-            Circle()
-                .fill(Color(hex: 0xA472FF).opacity(colorScheme == .dark ? 0.30 : 0.36))
-                .frame(width: 330, height: 330)
-                .blur(radius: 80)
-                .offset(x: 150, y: 30)
-            Circle()
-                .fill(Color(hex: 0x3ED6C4).opacity(colorScheme == .dark ? 0.22 : 0.30))
-                .frame(width: 300, height: 300)
-                .blur(radius: 80)
-                .offset(x: -70, y: 340)
+            GeometryReader { proxy in
+                let w = proxy.size.width
+                let h = proxy.size.height
+                let dark = colorScheme == .dark
+                ZStack {
+                    RadialGradient(
+                        colors: [Color(hex: 0x5B8CFF).opacity(dark ? 0.30 : 0.38), Color(hex: 0x5B8CFF).opacity(0)],
+                        center: .center, startRadius: 0, endRadius: 280
+                    )
+                    .frame(width: 600, height: 600)
+                    .position(x: w * 0.10, y: h * 0.12)
+
+                    RadialGradient(
+                        colors: [Color(hex: 0xA472FF).opacity(dark ? 0.24 : 0.32), Color(hex: 0xA472FF).opacity(0)],
+                        center: .center, startRadius: 0, endRadius: 270
+                    )
+                    .frame(width: 580, height: 580)
+                    .position(x: w * 0.94, y: h * 0.44)
+
+                    RadialGradient(
+                        colors: [Color(hex: 0x3ED6C4).opacity(dark ? 0.16 : 0.26), Color(hex: 0x3ED6C4).opacity(0)],
+                        center: .center, startRadius: 0, endRadius: 250
+                    )
+                    .frame(width: 540, height: 540)
+                    .position(x: w * 0.28, y: h * 0.96)
+                }
+                .frame(width: w, height: h)
+            }
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.30)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            }
         }
+        .ignoresSafeArea()
+    }
+}
+
+/// 页面统一背景（AppBackdrop + 半透明底色）：用于根页面与 sheet / 全屏页，保证玻璃材质下始终有透光层次。
+struct PageBackground: View {
+    var body: some View {
+        ZStack {
+            AppBackdrop()
+            Palette.bg
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// 轻触感反馈（页签切换 / 分段选择 / 关键操作）
+enum Haptics {
+    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func select() { UISelectionFeedbackGenerator().selectionChanged() }
+    static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+}
+
+/// 按压反馈按钮样式：轻微缩放 + 透明度变化，提升整体「跟手」感。
+struct PressScaleButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    func pressable(scale: CGFloat = 0.96) -> some View {
+        buttonStyle(PressScaleButtonStyle(scale: scale))
     }
 }
 
@@ -105,6 +196,7 @@ struct GlassCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let tones = GlassTones(colorScheme)
         content
             .background {
                 shape
@@ -113,8 +205,8 @@ struct GlassCardModifier: ViewModifier {
                         shape.fill(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.10 : (strong ? 0.42 : 0.34)),
-                                    Color.white.opacity(colorScheme == .dark ? 0.02 : 0.06)
+                                    Color.white.opacity(strong ? min(tones.cardHighlightTop + 0.06, 0.5) : tones.cardHighlightTop),
+                                    Color.white.opacity(tones.cardHighlightBottom)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -125,8 +217,8 @@ struct GlassCardModifier: ViewModifier {
                         shape.strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(colorScheme == .dark ? 0.30 : 0.85),
-                                    Color.white.opacity(colorScheme == .dark ? 0.06 : 0.18)
+                                    Color.white.opacity(tones.strokeTop),
+                                    Color.white.opacity(tones.strokeBottom)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -134,23 +226,44 @@ struct GlassCardModifier: ViewModifier {
                             lineWidth: 1
                         )
                     )
-                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.34 : 0.10), radius: 14, y: 6)
+                    .shadow(color: Color.black.opacity(tones.shadow), radius: 14, y: 6)
             }
     }
 }
 
-/// 浅色玻璃胶囊 / 卡片样式
-extension View {
-    func glassCapsule() -> some View {
-        self
+/// 玻璃胶囊修饰器（随深浅色自适应高光与描边）
+struct GlassPillModifier: ViewModifier {
+    var strong: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let tones = GlassTones(colorScheme)
+        content
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(strong ? tones.sheenTop + 0.06 : tones.sheenTop), Color.white.opacity(tones.sheenBottom)],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                )
+                .allowsHitTesting(false)
+            )
+            .overlay(
                 Capsule().strokeBorder(
-                    LinearGradient(colors: [Color.white.opacity(0.75), Color.white.opacity(0.20)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    LinearGradient(colors: [Color.white.opacity(tones.strokeTop), Color.white.opacity(tones.strokeBottom)], startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: 0.9
                 )
             )
-            .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
+            .shadow(color: Color.black.opacity(tones.shadow), radius: 12, y: 4)
+    }
+}
+
+/// 浅色 / 深色玻璃胶囊 / 卡片样式
+extension View {
+    func glassCapsule(strong: Bool = false) -> some View {
+        modifier(GlassPillModifier(strong: strong))
     }
 
     func cardStyle(radius: CGFloat = 20) -> some View {
@@ -164,34 +277,112 @@ struct GlassCircleButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
             Image(systemName: systemName)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(Palette.text)
                 .frame(width: size, height: size)
                 .glassCapsule()
+                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle(scale: 0.92))
+    }
+}
+
+// MARK: - 图片缓存（内存缓存 + 下采样，避免列表滚动时重复解码）
+
+/// 轻量图片加载器：NSCache 内存缓存 + URLCache 磁盘缓存 + ImageIO 下采样（降到 720px，显著降低滚动内存与解码耗时）。
+final class ImageCache {
+    static let shared = ImageCache()
+
+    private let cache = NSCache<NSString, UIImage>()
+    private let session: URLSession
+
+    private init() {
+        cache.countLimit = 260
+        cache.totalCostLimit = 96 * 1024 * 1024
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        config.urlCache = URLCache(memoryCapacity: 24 * 1024 * 1024, diskCapacity: 192 * 1024 * 1024, diskPath: "tvbox-images")
+        session = URLSession(configuration: config)
+    }
+
+    func cached(_ url: String) -> UIImage? {
+        cache.object(forKey: url as NSString)
+    }
+
+    func load(_ url: String) async -> UIImage? {
+        if let hit = cached(url) { return hit }
+        guard let link = HTTP.makeURL(url) else { return nil }
+        do {
+            let (data, response) = try await session.data(from: link)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return nil }
+            guard let image = ImageCache.downsample(data: data, maxPixel: 720) else { return nil }
+            let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+            cache.setObject(image, forKey: url as NSString, cost: cost)
+            return image
+        } catch {
+            return nil
+        }
+    }
+
+    /// 用 ImageIO 直接生成缩略图，避免整张原图解码进内存。
+    static func downsample(data: Data, maxPixel: CGFloat) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return UIImage(cgImage: cgImage)
+        }
+        return UIImage(data: data)
+    }
+
+    func removeAll() {
+        cache.removeAllObjects()
     }
 }
 
 struct RemoteImage: View {
     let url: String
+    @State private var image: UIImage?
 
     var body: some View {
-        if !url.isEmpty, url.lowercased().hasPrefix("http"), let link = HTTP.makeURL(url) {
-            AsyncImage(url: link) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                case .failure:
-                    placeholder
-                default:
-                    placeholder
-                }
+        ZStack {
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                placeholder
             }
-        } else {
-            placeholder
+        }
+        .task(id: url) { await loadImage() }
+    }
+
+    @MainActor
+    private func loadImage() async {
+        guard !url.isEmpty, url.lowercased().hasPrefix("http"), HTTP.makeURL(url) != nil else {
+            image = nil
+            return
+        }
+        if let hit = ImageCache.shared.cached(url) {
+            image = hit
+            return
+        }
+        let loaded = await ImageCache.shared.load(url)
+        if Task.isCancelled { return }
+        if let loaded = loaded {
+            withAnimation(.easeOut(duration: 0.18)) { image = loaded }
         }
     }
 
@@ -385,7 +576,9 @@ struct SegmentedPill: View {
         HStack(spacing: 4) {
             ForEach(Array(items.enumerated()), id: \.offset) { entry in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { selection = entry.offset }
+                    guard selection != entry.offset else { return }
+                    Haptics.select()
+                    withAnimation(.easeOut(duration: 0.18)) { selection = entry.offset }
                 } label: {
                     Text(entry.element)
                         .font(.system(size: 15, weight: selection == entry.offset ? .semibold : .regular))
@@ -400,12 +593,16 @@ struct SegmentedPill: View {
         }
         .padding(4)
         .background(Capsule().fill(Palette.cardHi))
+        .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.5), lineWidth: 0.8))
     }
 
     @ViewBuilder
     private func segmentBackground(_ index: Int) -> some View {
         if selection == index {
-            Capsule().fill(Palette.card).shadow(color: Color.black.opacity(0.08), radius: 4, y: 1)
+            Capsule()
+                .fill(Palette.card)
+                .shadow(color: Color.black.opacity(0.14), radius: 5, y: 1)
+                .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.55), lineWidth: 0.6))
         } else {
             Color.clear
         }
@@ -434,14 +631,14 @@ struct CircleActionButton: View {
                     .foregroundColor(active ? Palette.accent : Palette.secondary)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle(scale: 0.92))
     }
 }
 
-// MARK: - 底部悬浮导航
+// MARK: - 底部悬浮导航（首页 / 记录 / 直播 / 设置；追剧已并入记录页）
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case home, records, following, settings
+    case home, records, settings
 
     var id: String { rawValue }
 
@@ -449,7 +646,6 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .home: return "首页"
         case .records: return "记录"
-        case .following: return "追剧"
         case .settings: return "设置"
         }
     }
@@ -458,7 +654,6 @@ enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .home: return selected ? "house.fill" : "house"
         case .records: return selected ? "bookmark.fill" : "bookmark"
-        case .following: return "calendar.badge.clock"
         case .settings: return selected ? "gearshape.fill" : "gearshape"
         }
     }
@@ -469,8 +664,10 @@ struct FloatingNavBar: View {
     var liveActive: Bool = false
     let onSelect: (AppTab) -> Void
     let onLive: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let tones = GlassTones(colorScheme)
         HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
                 tabButton(tab)
@@ -483,40 +680,58 @@ struct FloatingNavBar: View {
         .frame(height: 64)
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
+            Capsule().fill(
+                LinearGradient(colors: [Color.white.opacity(tones.sheenTop), Color.clear], startPoint: .top, endPoint: .center)
+            )
+            .allowsHitTesting(false)
+        )
+        .overlay(
             Capsule().strokeBorder(
-                LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.20), Color.white.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                LinearGradient(colors: [Color.white.opacity(tones.strokeTop), Color.white.opacity(tones.strokeBottom + 0.04), Color.white.opacity(tones.strokeTop * 0.7)], startPoint: .topLeading, endPoint: .bottomTrailing),
                 lineWidth: 1
             )
         )
-        .overlay(
-            Capsule()
-                .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.clear], startPoint: .top, endPoint: .center))
-                .allowsHitTesting(false)
-        )
-        .shadow(color: Color.black.opacity(0.16), radius: 18, y: 8)
-        .shadow(color: Palette.accent.opacity(0.10), radius: 22, y: 4)
+        .shadow(color: Color.black.opacity(tones.shadow), radius: 18, y: 8)
+        .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 22, y: 4)
     }
 
     private func tabButton(_ tab: AppTab) -> some View {
-        Button {
+        let selected = current == tab
+        return Button {
+            guard !selected else { return }
+            Haptics.select()
             onSelect(tab)
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: tab.icon(selected: current == tab))
+                Image(systemName: tab.icon(selected: selected))
                     .font(.system(size: 19, weight: .medium))
+                    .scaleEffect(selected ? 1.06 : 1.0)
+                    .animation(.easeOut(duration: 0.18), value: selected)
                 Text(tab.title)
-                    .font(.system(size: 10, weight: current == tab ? .semibold : .regular))
+                    .font(.system(size: 10, weight: selected ? .semibold : .regular))
             }
-            .foregroundColor(current == tab ? Palette.accent : Palette.secondary)
+            .foregroundColor(selected ? Palette.accent : Palette.secondary)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(Palette.accent.opacity(colorScheme == .dark ? 0.16 : 0.10))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle(scale: 0.93))
+        .accessibilityLabel(tab.title)
     }
 
     private var liveButton: some View {
-        Button(action: onLive) {
+        Button {
+            Haptics.tap()
+            onLive()
+        } label: {
             VStack(spacing: 4) {
                 Image(systemName: "play.tv")
                     .font(.system(size: 19, weight: .medium))
@@ -528,7 +743,7 @@ struct FloatingNavBar: View {
             .frame(height: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle(scale: 0.93))
     }
 }
 

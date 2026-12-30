@@ -21,7 +21,7 @@ struct LiveView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Palette.bg.ignoresSafeArea()
+                PageBackground()
                 Group {
                     if lives.isEmpty {
                         NoteView(icon: "tv", title: "当前配置没有直播源", message: "切换到其他配置源，或在设置里刷新配置后重试", actionTitle: onClose == nil ? nil : "返回", action: onClose)

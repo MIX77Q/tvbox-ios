@@ -7,9 +7,89 @@ import Libmpv
 
 // MARK: - 引擎种类与决策（纯逻辑，可单测）
 
-enum PlayerEngineKind: String, Sendable, Equatable {
+/// 播放内核：AVPlayer（原生，PiP / AirPlay 2）+ libmpv 硬解（VideoToolbox）+ libmpv 软解（CPU）。
+/// 自动选择时按 `EnginePlanner.candidates` 的顺序依次尝试，任一环节失败自动降级到下一个内核。
+enum PlayerEngineKind: String, Sendable, Equatable, CaseIterable {
     case avplayer
     case mpv
+    case mpvSoft
+
+    var label: String {
+        switch self {
+        case .avplayer: return "AVPlayer"
+        case .mpv: return "libmpv 硬解"
+        case .mpvSoft: return "libmpv 软解"
+        }
+    }
+
+    /// 是否走 libmpv（硬解 / 软解都属于 libmpv 渲染链路）
+    var usesMPV: Bool { self == .mpv || self == .mpvSoft }
+
+    /// libmpv 是否开启 VideoToolbox 硬件解码
+    var hardwareDecode: Bool { self == .mpv }
+}
+
+/// 用户可选的内核偏好（设置页 / 播放页菜单）；`auto` 表示交给自动选择。
+enum EnginePreference: String, CaseIterable, Identifiable {
+    case auto
+    case avplayer
+    case mpv
+    case mpvSoft
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "自动选择（推荐）"
+        case .avplayer: return "AVPlayer"
+        case .mpv: return "libmpv 硬解"
+        case .mpvSoft: return "libmpv 软解"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: return "AVPlayer 优先（保留画中画 / AirPlay 2）；不支持的封装与编码自动切到 libmpv 硬解，硬解异常再降级 libmpv 软解。"
+        case .avplayer: return "只用系统原生 AVPlayer，不自动回退；不支持的格式会直接提示。"
+        case .mpv: return "libmpv + VideoToolbox 硬解，适合 MKV / AV1 / Dolby Vision 等；画中画与 AirPlay 2 不可用。"
+        case .mpvSoft: return "libmpv 纯软件解码，兼容性最好，适合硬解花屏 / 黑屏 / 无声；功耗略高。"
+        }
+    }
+
+    /// 对应的强制内核；`auto` 返回 nil（交给 EnginePlanner 自动决策）。
+    var engine: PlayerEngineKind? {
+        switch self {
+        case .auto: return nil
+        case .avplayer: return .avplayer
+        case .mpv: return .mpv
+        case .mpvSoft: return .mpvSoft
+        }
+    }
+
+    init(engine: PlayerEngineKind?) {
+        switch engine {
+        case .none: self = .auto
+        case .some(.avplayer): self = .avplayer
+        case .some(.mpv): self = .mpv
+        case .some(.mpvSoft): self = .mpvSoft
+        }
+    }
+}
+
+/// libmpv 解码参数（纯函数，自检可断言）
+enum MPVDecodeConfig {
+    static func hwdecValue(hardware: Bool, simulator: Bool) -> String {
+        if simulator { return "no" }
+        return hardware ? "videotoolbox" : "no"
+    }
+
+    static func currentHwdec(hardware: Bool) -> String {
+#if targetEnvironment(simulator)
+        return hwdecValue(hardware: hardware, simulator: true)
+#else
+        return hwdecValue(hardware: hardware, simulator: false)
+#endif
+    }
 }
 
 struct EngineDecision: Equatable, Sendable {
@@ -37,7 +117,40 @@ enum EnginePlanner {
         return "codec-unsupported"
     }
 
+    /// 多内核候选链（按尝试顺序）：自动模式下 AVPlayer 优先，其后是 libmpv 硬解、libmpv 软解；
+    /// 容器 / 编码对 AVPlayer 不友好时直接从 libmpv 硬解开始；没有 libmpv 时只能 AVPlayer（或无法播放）。
+    static func candidates(
+        raw: RawStreamProbe,
+        probe: MediaProbe,
+        forced: PlayerEngineKind?,
+        autoFallback: Bool,
+        mpvAvailable: Bool
+    ) -> [PlayerEngineKind] {
+        if let forced = forced {
+            switch forced {
+            case .avplayer:
+                return [.avplayer]
+            case .mpv:
+                return mpvAvailable ? [.mpv, .mpvSoft] : []
+            case .mpvSoft:
+                return mpvAvailable ? [.mpvSoft] : []
+            }
+        }
+        let rawProblem = raw.problem ?? MP4RawInspector.evaluateRaw(
+            raw,
+            hdrEligible: AVPlayer.eligibleForHDRPlayback,
+            av1Supported: MediaInspector.hardwareDecodeSupported("av01")
+        )
+        let hasProblem = (rawProblem ?? probe.problem) != nil
+        if hasProblem {
+            guard autoFallback, mpvAvailable else { return [] }
+            return [.mpv, .mpvSoft]
+        }
+        return mpvAvailable ? [.avplayer, .mpv, .mpvSoft] : [.avplayer]
+    }
+
     /// AVPlayer 优先；AVFoundation / 容器探测明确不支持时，在允许自动回退且有 libmpv 的情况下改走 libmpv。
+    /// 返回候选链中的首个内核；被拦截时给出提示文案。
     static func decide(
         raw: RawStreamProbe,
         probe: MediaProbe,
@@ -45,11 +158,11 @@ enum EnginePlanner {
         autoFallback: Bool,
         mpvAvailable: Bool
     ) -> EngineDecision {
-        if forced == .mpv {
+        if let forced = forced, forced.usesMPV {
             if mpvAvailable {
-                return EngineDecision(engine: .mpv, reason: "forced-mpv", blockedMessage: nil)
+                return EngineDecision(engine: forced, reason: "forced-\(forced.rawValue)", blockedMessage: nil)
             }
-            return EngineDecision(engine: .avplayer, reason: "forced-mpv", blockedMessage: "当前安装包未包含 libmpv 内核，无法切换到 libmpv。")
+            return EngineDecision(engine: .avplayer, reason: "forced-\(forced.rawValue)", blockedMessage: "当前安装包未包含 libmpv 内核，无法切换到 \(forced.label)。")
         }
         // raw.problem 可能尚未写入（纯逻辑调用 / HLS 走 probe）：这里按同一套规则补算一次，
         // 空 RawStreamProbe（container=unknown, codec=?）不会产生误判。
@@ -118,6 +231,9 @@ enum MPVProbe {
 /// 仅作为 AVPlayer 的自动回退引擎：承担 MKV / FLV / TS 封装、AV1 / VP9 / VVC、Dolby Vision、
 /// 无参数集 hev1、以及 AVPlayer 运行期打开/解码失败的场景。画中画 / AirPlay 2 由 AVPlayer 提供。
 final class MPVPlayerController: GLKViewController {
+    /// 是否开启 VideoToolbox 硬解（false = 纯软解，用于硬解失败后的最终降级）
+    let hardwareDecode: Bool
+
     // 回调均在主线程调用
     var onTime: ((Double, Double) -> Void)?
     var onState: ((Bool, Bool) -> Void)?
@@ -126,6 +242,16 @@ final class MPVPlayerController: GLKViewController {
     var onError: ((String) -> Void)?
 
     var isMPVAlive: Bool { mpv != nil && mpvGL != nil }
+
+    init(hardwareDecode: Bool = true) {
+        self.hardwareDecode = hardwareDecode
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        self.hardwareDecode = true
+        super.init(coder: coder)
+    }
 
     private var mpv: OpaquePointer?
     private var mpvGL: OpaquePointer?
@@ -177,7 +303,9 @@ final class MPVPlayerController: GLKViewController {
         mpv = handle
         _ = mpv_request_log_messages(handle, "warn")
         _ = mpv_set_option_string(handle, "vo", "libmpv")
-        _ = mpv_set_option_string(handle, "hwdec", isSimulator ? "no" : "videotoolbox")
+        let hwdec = MPVDecodeConfig.currentHwdec(hardware: hardwareDecode)
+        _ = mpv_set_option_string(handle, "hwdec", hwdec)
+        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec)")
         _ = mpv_set_option_string(handle, "subs-match-os-language", "yes")
         _ = mpv_set_option_string(handle, "subs-fallback", "yes")
         _ = mpv_set_option_string(handle, "osc", "no")
