@@ -51,7 +51,14 @@ enum EnginePlanner {
             }
             return EngineDecision(engine: .avplayer, reason: "forced-mpv", blockedMessage: "当前安装包未包含 libmpv 内核，无法切换到 libmpv。")
         }
-        if let problem = raw.problem ?? probe.problem {
+        // raw.problem 可能尚未写入（纯逻辑调用 / HLS 走 probe）：这里按同一套规则补算一次，
+        // 空 RawStreamProbe（container=unknown, codec=?）不会产生误判。
+        let rawProblem = raw.problem ?? MP4RawInspector.evaluateRaw(
+            raw,
+            hdrEligible: AVPlayer.eligibleForHDRPlayback,
+            av1Supported: MediaInspector.hardwareDecodeSupported("av01")
+        )
+        if let problem = rawProblem ?? probe.problem {
             let reason = shortReason(raw: raw, probe: probe)
             if forced == .avplayer {
                 return EngineDecision(engine: .avplayer, reason: reason, blockedMessage: problem)
@@ -179,7 +186,7 @@ final class MPVPlayerController: GLKViewController {
         _ = mpv_set_option_string(handle, "input-vo-keyboard", "no")
         _ = mpv_set_option_string(handle, "terminal", "no")
         _ = mpv_set_option_string(handle, "config", "no")
-        _ = mpv_set_option_string(handle, "keep-open", "no")
+        _ = mpv_set_option_string(handle, "keep-open", "yes")
         _ = mpv_set_option_string(handle, "user-agent", HTTP.defaultUA)
 
         checkError("initialize", mpv_initialize(handle))

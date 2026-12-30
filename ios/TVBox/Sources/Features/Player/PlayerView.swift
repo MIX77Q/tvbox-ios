@@ -1149,15 +1149,13 @@ struct PlayerView: View {
     @MainActor
     private func switchEpisode(to index: Int) async {
         guard let queue = queue, index >= 0, index < queue.episodes.count, !episodeBusy else { return }
-        if index == currentIndex, player.currentItem != nil { return }
+        if index == currentIndex, player.currentItem != nil || (backend == .mpv && mpvController != nil) { return }
         let episode = queue.episodes[index]
         episodeBusy = true
         // 先记录上一集的进度
-        saveProgress(
-            of: request,
-            position: player.currentTime().seconds,
-            duration: player.currentItem?.duration.seconds ?? 0
-        )
+        let savedPosition = backend == .mpv ? currentTime : player.currentTime().seconds
+        let savedDuration = backend == .mpv ? duration : (player.currentItem?.duration.seconds ?? 0)
+        saveProgress(of: request, position: savedPosition, duration: savedDuration)
         loading = true
         errorText = nil
         let resolution = await queue.resolve(episode)
@@ -1396,17 +1394,16 @@ struct PlayerView: View {
     private func cleanup() {
         fallbackTask?.cancel()
         fallbackTask = nil
+        let wasMPV = backend == .mpv
+        let finalPosition = wasMPV ? currentTime : player.currentTime().seconds
+        let finalDuration = wasMPV ? duration : (player.currentItem?.duration.seconds ?? 0)
         mpvController?.shutdown()
         mpvController = nil
         backend = .avplayer
-        saveProgress(
-            of: request,
-            position: player.currentTime().seconds,
-            duration: player.currentItem?.duration.seconds ?? 0
-        )
+        saveProgress(of: request, position: finalPosition, duration: finalDuration)
         playToken = UUID()
         Diag.stage("idle")
-        Diag.log("play end: position=\(String(format: "%.0f", player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        Diag.log("play end: position=\(String(format: "%.0f", finalPosition.isFinite ? finalPosition : 0)) engine=\(wasMPV ? "mpv" : "avplayer") mem=\(Int(Diag.memoryFootprintMB()))MB")
         hideTask?.cancel()
         hideTask = nil
         hudTask?.cancel()

@@ -322,3 +322,16 @@ jobs:
           name: TVBox-unsigned-ipa
           path: TVBox-unsigned.ipa
           if-no-files-found: error
+
+      - name: Verify self-test assertions
+        run: |
+          LOG=sim-report/console-home.log
+          if [ ! -f "$LOG" ]; then echo "missing $LOG"; exit 1; fi
+          grep -a "SELFTEST logicSummary\|SELFTEST pythonSummary\|SELFTEST mpv =" "$LOG" || true
+          fails=$(grep -ac "CHECK FAIL" "$LOG" || true)
+          if [ "${fails:-0}" -gt 0 ]; then
+            echo "assertion failures: $fails"
+            grep -a "CHECK FAIL" "$LOG" | sed -E 's/^[0-9T:.Z-]+ //'
+            exit 1
+          fi
+          echo "all assertions passed: $(grep -ac 'CHECK PASS' "$LOG")"
