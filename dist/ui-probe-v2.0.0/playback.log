@@ -1,0 +1,54 @@
+[12-30 20:18:28] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:18:32] selftest: probe=- logicFailed=0 python=true
+[12-30 20:18:57] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:19:35] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:19:36] stage: probe
+[12-30 20:19:36] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-30 20:19:37] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-30 20:19:37] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-30 20:19:37] engine: avplayer reason=avplayer 4k=false mem=36MB
+[12-30 20:19:37] stage: starting
+[12-30 20:19:38] stage: ready
+[12-30 20:19:38] item ready dur=6.0 mem=42MB
+[12-30 20:20:20] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:20:20] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=42MB ts=12-30 20:19:38
+[12-30 20:20:21] stage: probe
+[12-30 20:20:21] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-30 20:20:22] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=123470 moov=head problem=none
+[12-30 20:20:22] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-30 20:20:22] engine: avplayer reason=avplayer 4k=false mem=35MB
+[12-30 20:20:22] stage: starting
+[12-30 20:20:22] stage: ready
+[12-30 20:20:22] item ready dur=6.0 mem=41MB
+[12-30 20:20:49] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:20:49] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=41MB ts=12-30 20:20:22
+[12-30 20:20:51] stage: probe
+[12-30 20:20:51] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpv
+[12-30 20:20:51] engine: forced mpv
+[12-30 20:20:51] stage: mpv-start
+[12-30 20:20:51] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 kind=mpv hwdec=no reason=forced-mpv startAt=- headers= fallback=false mem=19MB
+[12-30 20:20:51] mpv: init decode=hardware hwdec=no
+[12-30 20:20:51] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-30 20:20:51] mpv: [libmpv_render] High bit depth FBOs unsupported. Enabling dumb mode.
+[12-30 20:20:51] mpv: [libmpv_render] Most extended features will be disabled.
+[12-30 20:20:53] mpv: file loaded kind=mpv dur=6.0 mem=115MB
+[12-30 20:21:43] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:21:43] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-start mem=136MB ts=12-30 20:20:54
+[12-30 20:21:44] stage: probe
+[12-30 20:21:44] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpvSoft
+[12-30 20:21:44] engine: forced mpvSoft
+[12-30 20:21:44] stage: mpv-start
+[12-30 20:21:44] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E15E304A-E455-4E55-BB5E-028F030A2F5F/TVBox.app/probe.mp4 kind=mpvSoft hwdec=no reason=forced-mpvSoft startAt=- headers= fallback=false mem=19MB
+[12-30 20:21:45] mpv: init decode=software hwdec=no
+[12-30 20:21:45] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-30 20:21:45] mpv: [libmpv_render] High bit depth FBOs unsupported. Enabling dumb mode.
+[12-30 20:21:45] mpv: [libmpv_render] Most extended features will be disabled.
+[12-30 20:21:46] mpv: file loaded kind=mpvSoft dur=6.0 mem=115MB
+[12-30 20:22:19] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:22:19] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-start mem=132MB ts=12-30 20:21:47
+[12-30 20:22:43] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:23:15] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:23:37] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:23:59] ===== launch v2.0.0(14) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-30 20:24:02] orientation: request mask=8 allowedLandscape=true from=1
+[12-30 20:24:05] orientation: request mask=2 allowedLandscape=false from=3

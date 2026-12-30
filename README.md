@@ -2,7 +2,56 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v1.9.0 / VBoxTV**，[run 52787821595](https://github.com/MIX77Q/tvbox-ios/actions/runs/52787821595) 15/15 步全绿：模拟器编译检查 + 120 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与播放探针 + 10 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v1.9.0 build 13，35,979,841 bytes，含 libmpv 双引擎，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v1.9.0-自检报告.md`，逐页截图在 `dist/ui-probe-v1.9.0/`（历史版本报告：v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.0 / VBoxTV**，[run 52827952251](https://github.com/MIX77Q/tvbox-ios/actions/runs/52827952251) 15/15 步全绿：模拟器编译检查 + 135 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.0 build 14，36,040,119 bytes，多内核自动选择 + 玻璃 UI 深浅色语义 + 三页签，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.0-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.0/`（历史版本报告：v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.0：多内核自动选择、深色玻璃 UI、三页签、全屏内嵌选集、流畅度优化
+
+### 1. 多内核自动选择（AVPlayer → libmpv 硬解 → libmpv 软解）
+
+- **内核与偏好**：`PlayerEngineKind { avplayer, mpv, mpvSoft }`（`usesMPV` / `hardwareDecode`），`EnginePreference { auto, avplayer, mpv, mpvSoft }` 存 `@AppStorage("player.engine")`，兼容旧 `player.preferMPV` 自动迁移。
+- **回退链 `EnginePlanner.candidates(...)`**：
+  - 自动：`[.avplayer, .mpv, .mpvSoft]`；
+  - AVPlayer 探测不支持（MKV / FLV / TS 容器、Dolby Vision、无参数集 hev1、设备不支持的 AV1 / VP9 / VVC、非 HDR 设备播 HDR、HLS 主清单同类问题）：`[.mpv, .mpvSoft]`（未开自动回退或 libmpv 不可用时给出明确拦截文案）；
+  - 无 libmpv 时只有 `[.avplayer]` 或空链；`forced` 可强制任一内核。
+- **硬解 → 软解自动降级**：`MPVDecodeConfig.hwdecValue(hardware:simulator:)`（真机 `videotoolbox`，模拟器恒为 `no`）；`MPVPlayerController(hardwareDecode:)` 按内核设置 `hwdec`，`startMPV(kind:)` 在硬/软切换时重建实例；mpv 错误回调 → `tryFallbackToMPVSoft(reason: "mpv-error")`；18 秒 `startMPVWatchdog` → `fallback:hw-timeout`；`mpvSoftTried` 去重，只降一次；`onFileLoaded` 取消看门狗；`bindMPVCallbacks` 以 `[weak controller]` + 身份校验防串台。
+- **AVPlayer 侧**：25 秒看门狗、`item FAILED`、`FailedToPlayToEndTime` → `tryFallbackToMPV`。
+- **手动切换**：播放页「更多」菜单内核子菜单（自动 / AVPlayer / libmpv 硬解 / libmpv 软解）+「改用 libmpv 硬解 / 软解重播」（`switchEngine(to:)` 保留进度）；顶栏副标题显示当前内核（如 `第 1 集 · 4K · libmpv 软解`）；设置 → 播放设置提供内核偏好四选一 +「失败自动回退」开关。
+
+### 2. 深色模式与每页交互
+
+- 新增 `GlassTones(colorScheme)` 统一深浅色语义（高光 / 描边 / 阴影 / 强调光晕），`GlassPillModifier`、`GlassCardModifier`、`FloatingNavBar` 在深色下改用语义色调；`Palette` 深色值重调（`bg 06080D@0.34`、`card 1A1F2A@0.62`、`cardHi 2A3140@0.74`、`stroke 白@0.12`）。
+- 新增 `PressScaleButtonStyle` / `.pressable()` 按压回弹与 `Haptics`（tap / select / success），覆盖首页分类 Chip、海报卡、顶栏源胶囊、站点行、`GlassCircleButton`、`SegmentedPill`、底部导航；`FloatingNavBar` 选中胶囊底色 + 图标缩放动画 + `accessibilityLabel`。
+- 新增 `PageBackground()` 统一 14 处页面底色（`AppRoute` / 详情 / 直播 / 搜索 / 站点 / 记录 / 追剧 / 设置），玻璃层次一致。
+
+### 3. 底部导航三页签，追剧并入记录页
+
+- `AppTab { home, records, settings }`（首页 / 记录 / 直播 / 设置）；`StartTab` 去除 `following`，旧值 `"following"` 迁移为 `.records`。
+- `RecordsView` 分段改为「历史 / 收藏 / 追剧」，第三分段嵌入 `FollowingPanel`（星期筛选、编辑、清空），header 编辑/删除按钮仅前两段显示；`FollowingView` 仅作探针壳保留。
+
+### 4. 播放页全屏模式完善
+
+- 伪横屏内嵌 `episodePanel`：竖屏底部 440pt 上滑，横屏右侧 420pt 全高侧滑（取代原 portrait sheet，切集不再退出横屏）；`.transition(.move(edge: landscape ? .trailing : .bottom))`。
+- 安全区映射修正（顺时针 90°：`notchTop`→trailing，`notchBottom`→leading）；横屏紧凑底栏（`compact = landscape`，按钮 34pt、间距 6、选集仅图标）；切换横竖屏 HUD（「全屏横屏」/「竖屏播放」）；`.onChange(of: landscape)` 与 `scenePhase == .active` 重新 `measureSafeInsets()`；延迟隐藏控制条在探针页不生效以便截图。
+
+### 5. 流畅度优化
+
+- `AppBackdrop` 由大面积 `.blur` 改为 3 个 `RadialGradient`。
+- 新增 `ImageCache`（`NSCache` + ImageIO 下采样 720px + 独立 `URLCache`），`RemoteImage` 改 `.task(id:)` 异步加载；重复进入页面命中缓存。
+- `RootView` 三页签懒加载并常驻（`visitedTabs` + 透明度 + `allowsHitTesting` + `zIndex`），切页不重建视图树；切页动画 `.easeOut(duration: 0.16)`。
+
+### 6. CI 实测结果（v2.0.0，run 52827952251，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（x86_64 + arm64） |
+| 内嵌 CPython | `3.13.18` 四步 OK，`SELFTEST pythonSummary = ok` |
+| 纯逻辑断言 | **135 条全部 PASS，0 FAIL**（新增 16 条：`EnginePlanner.chain-*` ×9、`EnginePlanner.forced-mpv-soft`、`EnginePreference.map`、`MPVDecodeConfig.hwdec`、`PlayerEngineKind.usesMPV`、`AppTab.three-tabs`、`AppTab.no-following`、`StartTab.no-following`） |
+| 多内核日志 | AVPlayer：`engine: avplayer reason=avplayer`；硬解：`engine: forced mpv` → `mpv: init decode=hardware hwdec=no` → `mpv: file loaded kind=mpv dur=6.0 mem=115MB`；软解：`engine: forced mpvSoft` → `mpv: init decode=software hwdec=no` → `mpv: file loaded kind=mpvSoft dur=6.0 mem=115MB` |
+| UI 探针 | 11 页（home / detail / player / player-land / player-mpv / player-mpv-soft / settings / records / following / search / rotate）全部 `ALIVE`、截图 **11/11 attempt 1 通过**、0 崩溃报告 |
+| 断言门禁 | `all assertions passed: 135` |
+| 设备包 | `2.0.0(14)`，36,040,119 bytes；96 framework；显示名 VBoxTV + AppIcon |
+
+报告与截图：`dist/v2.0.0-自检报告.md`、`dist/ui-probe-v2.0.0/`。真机待确认：深色模式观感、三页签与追剧分段、全屏右侧选集面板与横屏底栏、libmpv 硬解失败自动降级软解（日志 `engine: fallback mpv-hw -> mpv-soft` / `fallback:hw-timeout`）、设置页内核偏好。
 
 ## v1.9.0：AVPlayer（画中画 / AirPlay 2）+ libmpv 双引擎自动回退
 
