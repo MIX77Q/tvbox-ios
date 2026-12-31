@@ -113,7 +113,7 @@ struct LiveView: View {
                                             .padding(.vertical, 9)
                                             .padding(.horizontal, 6)
                                             .frame(maxWidth: .infinity)
-                                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card))
+                                            .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 12, style: .continuous), strong: false) }
                                             .foregroundColor(Palette.text)
                                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
                                     }

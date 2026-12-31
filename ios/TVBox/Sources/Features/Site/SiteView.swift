@@ -92,7 +92,7 @@ struct SiteView: View {
                         .foregroundColor(Palette.text)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.card))
+                        .background { LiquidGlassSurface(shape: Capsule(), strong: false) }
                         .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.7), lineWidth: 0.8))
                     }
                 }

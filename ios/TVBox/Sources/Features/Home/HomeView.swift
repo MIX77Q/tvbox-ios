@@ -517,7 +517,7 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 44)
-                .background(Capsule().fill(Palette.card))
+                .background { LiquidGlassSurface(shape: Capsule(), strong: false) }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 10)

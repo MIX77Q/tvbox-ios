@@ -67,7 +67,7 @@ private struct InfoCard: View {
             .lineSpacing(3)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.card))
+            .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous), strong: false) }
     }
 }
 
@@ -458,7 +458,7 @@ private struct SourcesSettingsView: View {
                         .foregroundColor(Palette.text)
                         .padding(.horizontal, 14)
                         .frame(height: 48)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
+                        .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), strong: false) }
 
                     if let addError = addError {
                         Text(addError)
@@ -574,7 +574,7 @@ private struct AppearanceSettingsView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.card))
+                            .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous), strong: false) }
                         }
                         .buttonStyle(.plain)
                     }
@@ -699,7 +699,7 @@ private struct PlaybackSettingsView: View {
             }
             .cardStyle(radius: 20)
 
-            InfoCard(text: "真机硬解使用 VideoToolbox copy 模式（仍是硬件解码，避开零拷贝互操作的兼容问题），渲染上下文优先 OpenGL ES 3。若某次 libmpv 在起播 / 早播阶段被系统强杀，下次启动会自动降级：标准硬解 → 仅软解 → 停用 libmpv（只走 AVPlayer），避免反复闪退；确认问题已解决后可点上方按钮恢复。libmpv 播放切到后台会自动暂停（系统不允许后台执行 OpenGL）。")
+            InfoCard(text: "真机硬解使用 VideoToolbox copy 模式（仍是硬件解码），画面由 libmpv 软件渲染写入像素缓冲后交给 Metal 显示，整条链路不再使用 OpenGL ES（新系统上 GL 渲染上下文不稳定，容易被系统直接终止）。若某次 libmpv 在起播 / 早播阶段仍被系统强杀，下次启动会自动降级：标准硬解 → 仅软解 → 停用 libmpv（只走 AVPlayer），避免反复闪退；确认问题已解决后可点上方按钮恢复。libmpv 播放切到后台会自动暂停。")
 
             InfoCard(text: "若播放异常，请到「设置 → 诊断日志」分享日志：日志里会记录 `box probe:`、`engine:`（内核选择 / 回退原因，如 fallback:mpv-error、fallback:hw-timeout）与 `mpv:` 事件。")
         }
@@ -939,7 +939,7 @@ private struct SourceCheckPanel: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(Palette.accent)
                             .frame(width: 44, height: 44)
-                            .background(Circle().fill(Palette.card))
+                            .background { LiquidGlassSurface(shape: Circle(), strong: false) }
                     }
                     .buttonStyle(.plain)
                 }
@@ -1116,7 +1116,7 @@ private struct DiagnosticsSettingsView: View {
                     .foregroundColor(Palette.accent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
+                    .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), strong: false) }
             }
             .buttonStyle(.plain)
         }

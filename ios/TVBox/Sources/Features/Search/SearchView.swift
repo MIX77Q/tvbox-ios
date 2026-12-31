@@ -174,7 +174,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 44)
-                .background(Capsule().fill(Palette.card))
+                .background { LiquidGlassSurface(shape: Capsule(), strong: false) }
                 .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
 
                 if searching {
@@ -285,7 +285,7 @@ struct SearchView: View {
                                         .lineLimit(1)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(Capsule().fill(Palette.card))
+                                        .background { LiquidGlassSurface(shape: Capsule(), strong: false) }
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -383,7 +383,7 @@ struct SearchView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .frame(maxWidth: .infinity)
-                                .background(Capsule().fill(Palette.card))
+                                .background { LiquidGlassSurface(shape: Capsule(), strong: false) }
                                 .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)

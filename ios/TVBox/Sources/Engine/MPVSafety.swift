@@ -2,10 +2,10 @@ import Foundation
 
 /// libmpv 兼容性降级等级（真机崩溃自愈）。
 ///
-/// 真机上 libmpv（OpenGL ES 渲染 + VideoToolbox）遇到异常时通常是被系统直接强杀（jetsam / watchdog），
+/// 真机上 libmpv（VideoToolbox 解码 + 渲染）遇到异常时通常是被系统直接强杀（jetsam / watchdog），
 /// 进程内来不及做任何补救。因此把「正在进行的 mpv 会话」持久化：若下次启动发现上次会话没有正常结束
 /// （不是切后台、不是正常停止，而是进程在起播 / 早播阶段消失），自动把兼容等级降一级：
-///   0 → 标准：VideoToolbox 硬解（copy 模式）+ OpenGL ES 3
+///   0 → 标准：VideoToolbox 硬解（copy 模式）+ libmpv 软件渲染 / Metal 显示
 ///   1 → 兼容：仅软件解码（hwdec=no）
 ///   2 → 停用 libmpv：只用 AVPlayer，MKV 等给出明确提示
 /// 用户可在「设置 → 播放设置 → 重置 libmpv 兼容状态」手动恢复，App 版本变化时也会自动复位。
@@ -37,7 +37,7 @@ enum MPVSafety {
 
     static func label(level: Int) -> String {
         switch normalize(level) {
-        case 0: return "标准：VideoToolbox 硬解（copy）+ OpenGL ES 3"
+        case 0: return "标准：VideoToolbox 硬解（copy）+ 软件渲染 / Metal 显示"
         case 1: return "兼容模式：仅软件解码（hwdec=no）"
         default: return "已停用 libmpv（仅 AVPlayer）"
         }

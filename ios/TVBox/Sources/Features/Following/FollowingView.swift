@@ -460,7 +460,7 @@ struct FollowEditorSheet: View {
                     }
                     .padding(.horizontal, 14)
                     .frame(height: 48)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
+                    .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), strong: false) }
                 }
 
                 HStack(spacing: 10) {
@@ -471,7 +471,7 @@ struct FollowEditorSheet: View {
                                 .foregroundColor(Palette.danger)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 48)
-                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.card))
+                                .background { LiquidGlassSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous), strong: false) }
                         }
                         .buttonStyle(.plain)
                     }

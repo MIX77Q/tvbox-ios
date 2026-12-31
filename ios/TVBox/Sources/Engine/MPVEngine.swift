@@ -1,7 +1,6 @@
 import Foundation
 import SwiftUI
 import UIKit
-import OpenGLES
 import CoreVideo
 import AVKit
 import Libmpv
@@ -79,9 +78,9 @@ enum EnginePreference: String, CaseIterable, Identifiable {
 
 /// libmpv 解码参数（纯函数，自检可断言）
 enum MPVDecodeConfig {
-    /// 真机硬解使用 `videotoolbox-copy`（仍是 VideoToolbox 硬件解码，只把解码帧拷回内存再上传纹理）：
+    /// 真机硬解使用 `videotoolbox-copy`（仍是 VideoToolbox 硬件解码，只把解码帧拷回内存再由 mpv 软件渲染写入像素缓冲）：
     /// 零拷贝 `videotoolbox` 走 mpv 的 hwdec_ios_gl 互操作（CVOpenGLESTextureCache），
-    /// 在 ES3 下纹理缓存会拒绝 GL_RG（-6683）导致画面发绿，且在真机新系统上会在起播阶段卡死 / 被系统强杀。
+    /// 在真机新系统上会在起播阶段卡死 / 被系统强杀，因此不再使用。
     /// 模拟器没有 VideoToolbox，恒为 `no`。
     static func hwdecValue(hardware: Bool, simulator: Bool) -> String {
         if simulator { return "no" }
@@ -234,46 +233,30 @@ enum MPVProbe {
     }
 }
 
-// MARK: - libmpv 播放控制器（离屏 FBO + IOSurface + Metal 显示）
+// MARK: - libmpv 播放控制器（软件渲染到 CVPixelBuffer + Metal 显示）
 
-/// 离屏渲染槽位：
-/// - `zeroCopy == true`：IOSurface 支持的 CVPixelBuffer（OpenGLES + Metal 兼容）+ CVOpenGLESTextureCache 纹理（真机零拷贝）；
-/// - `zeroCopy == false`：普通 GL 纹理 FBO + 每帧 glReadPixels 回读到 Metal 兼容的 CVPixelBuffer
-///   （模拟器等不支持 OpenGLES 兼容 IOSurface 的环境，错误码 -6683）。
+/// 离屏渲染槽位：一块 Metal 兼容的 CVPixelBuffer（32BGRA，IOSurface 支撑）。
+/// mpv 用软件渲染 API（MPV_RENDER_API_TYPE_SW）把当前帧（已缩放 + 色彩转换）直接写入像素缓冲，
+/// 主线程再零拷贝贴到 CAMetalLayer；整条链路不再使用 OpenGL ES。
 private final class MPVRenderSlot {
     static let slotCount = 3
     let pixelBuffer: CVPixelBuffer
-    let cvTexture: CVOpenGLESTexture?
-    let textureName: GLuint
-    var fbo: GLuint
     var inUse = false
-    let zeroCopy: Bool
-    /// 半浮点 FBO（RGBA16F）：10-bit / HDR 源需要高精度 FBO，否则 mpv 会退到 dumb mode（CPU 转换，4K 下极易被系统终止）
-    let halfFloat: Bool
 
-    init(pixelBuffer: CVPixelBuffer, cvTexture: CVOpenGLESTexture?, textureName: GLuint, fbo: GLuint, zeroCopy: Bool, halfFloat: Bool) {
+    init(pixelBuffer: CVPixelBuffer) {
         self.pixelBuffer = pixelBuffer
-        self.cvTexture = cvTexture
-        self.textureName = textureName
-        self.fbo = fbo
-        self.zeroCopy = zeroCopy
-        self.halfFloat = halfFloat
     }
 }
 
-/// OpenGL ES 常量（避免依赖不同 SDK 头文件是否导出 ES3 的 RGBA16F / HALF_FLOAT）
-private enum MPVGLFormat {
-    static let rgba16F: GLint = 0x881A
-    static let halfFloat: GLenum = 0x140B
-}
-
-/// 基于 libmpv 的播放控制器（参考 MarcoMovie 的真机稳定方案）：
+/// 基于 libmpv 的播放控制器：
 /// - 解码：VideoToolbox（`videotoolbox-copy`）或纯软解；
-/// - 渲染：专用串行 `renderQueue` 独占 OpenGL ES 3 上下文，把 mpv 画进 3 个轮转的离屏 FBO
-///   （CVPixelBuffer / IOSurface）；主线程用 Metal 把同一块 IOSurface 零拷贝贴到 CAMetalLayer（`MPVMetalVideoView`）。
-/// - 线程约定（render.h）：所有 `mpv_render_*` 只在 `renderQueue` 上、且 EAGLContext 为当前时调用；
-///   更新回调只做合并调度；销毁时在 `renderQueue` 上释放 render context，最后再 `mpv_terminate_destroy`。
-/// - 前后台：切后台前同步排空渲染队列并 glFinish；后台期间不执行任何 GL / Metal 命令。
+/// - 渲染：libmpv 软件渲染 API（`MPV_RENDER_API_TYPE_SW`）在专用串行 `renderQueue` 上把画面缩放并写入
+///   3 个轮转的 CVPixelBuffer（IOSurface），主线程用 Metal 贴到 CAMetalLayer（`MPVMetalVideoView`）。
+///   不使用 OpenGL ES：真机新系统上 OpenGL ES 渲染上下文 / IOSurface 互操作不稳定，进程会被系统直接终止；
+///   软件渲染没有 GL 线程 / 上下文 / 半浮点 FBO 问题，10-bit / HDR 源也不会进入 dumb mode。
+/// - 线程约定（render.h）：所有 `mpv_render_*` 只在 `renderQueue` 上调用；更新回调只做合并调度；
+///   销毁时先在 `renderQueue` 上释放 render context，最后再 `mpv_terminate_destroy`。
+/// - 前后台：切后台后不再渲染（不执行任何绘制命令），回前台恢复。
 final class MPVPlayerController: UIViewController {
     /// 是否开启 VideoToolbox 硬解（false = 纯软解，用于硬解失败后的最终降级）
     let hardwareDecode: Bool
@@ -299,8 +282,6 @@ final class MPVPlayerController: UIViewController {
 
     private var mpv: OpaquePointer?
     private var renderContext: OpaquePointer?
-    private var glContext: EAGLContext?
-    private var textureCache: CVOpenGLESTextureCache?
     private let eventQueue = DispatchQueue(label: "com.vboxtv.mpv.events", qos: .userInteractive)
     private let renderQueue = DispatchQueue(label: "com.vboxtv.mpv.render", qos: .userInteractive)
     private let renderQueueKey = DispatchSpecificKey<UInt8>()
@@ -308,7 +289,7 @@ final class MPVPlayerController: UIViewController {
     private var renderScheduled = false
     private var shuttingDown = false
     private var renderingPaused = false
-    private var glAllowed = true
+    private var renderFailureLogged = false
 
     // 仅 renderQueue 访问
     private var slots: [MPVRenderSlot] = []
@@ -319,13 +300,6 @@ final class MPVPlayerController: UIViewController {
     private var desiredHeight = 720
     private var videoDisplayWidth = 0
     private var videoDisplayHeight = 0
-    private var slotMode: SlotMode = .auto
-
-    private enum SlotMode {
-        case auto
-        case iosurface
-        case readback
-    }
 
     private var pendingLoad: (url: String, headers: [String: String], startAt: Double?, paused: Bool)?
     private var lastPaused = false
@@ -335,8 +309,6 @@ final class MPVPlayerController: UIViewController {
     private var stableReported = false
     private var lastPosLogBucket = -1
     private var aspectRefreshed = false
-
-    private var isSimulator: Bool { MPVDecodeConfig.isSimulator }
 
     private var displayView: MPVMetalVideoView? { view as? MPVMetalVideoView }
 
@@ -348,7 +320,6 @@ final class MPVPlayerController: UIViewController {
         super.viewDidLoad()
         renderQueue.setSpecific(key: renderQueueKey, value: 1)
         observeAppLifecycle()
-        setupContext()
         setupMpv()
         updateRequestedDrawableSize()
         if let pending = pendingLoad {
@@ -367,53 +338,19 @@ final class MPVPlayerController: UIViewController {
         // 正常情况下 PlayerView 会调用 shutdown()（主线程释放）；这里只兜底同步释放
         if let handle = mpv {
             onRenderQueueSync {
-                if let gl = renderContext {
-                    mpv_render_context_set_update_callback(gl, nil, nil)
-                    if canUseGLNow() {
-                        activateGLContext()
-                        mpv_render_context_free(gl)
-                    }
+                if let rc = renderContext {
+                    mpv_render_context_set_update_callback(rc, nil, nil)
+                    mpv_render_context_free(rc)
                 }
                 renderContext = nil
-                if canUseGLNow() {
-                    activateGLContext()
-                    releaseSlotsOnQueue()
-                    if let cache = textureCache {
-                        CVOpenGLESTextureCacheFlush(cache, 0)
-                        textureCache = nil
-                    }
-                    EAGLContext.setCurrent(nil)
-                } else {
-                    slots.removeAll()
-                    textureCache = nil
-                }
+                slots.removeAll()
+                retiredSlotGroups.removeAll()
             }
             mpv_terminate_destroy(handle)
         }
     }
 
     // MARK: 初始化
-
-    private func setupContext() {
-        // 优先 OpenGL ES 3：支持半浮点 FBO，mpv 不会退到 dumb mode
-        if let context = EAGLContext(api: .openGLES3) {
-            glContext = context
-            Diag.log("mpv: gl context=es3")
-        } else if let context = EAGLContext(api: .openGLES2) {
-            glContext = context
-            Diag.log("mpv: gl context=es2 (es3 unavailable)")
-        } else {
-            Diag.log("mpv: create EAGLContext failed")
-        }
-    }
-
-    /// 确保本控制器创建的 EAGLContext 在当前线程为 current（GL 上下文是线程局部的）
-    private func activateGLContext() {
-        guard let glContext else { return }
-        if EAGLContext.current() !== glContext {
-            _ = EAGLContext.setCurrent(glContext)
-        }
-    }
 
     private func setupMpv() {
         guard mpv == nil else { return }
@@ -426,7 +363,7 @@ final class MPVPlayerController: UIViewController {
         _ = mpv_set_option_string(handle, "vo", "libmpv")
         let hwdec = MPVDecodeConfig.currentHwdec(hardware: hardwareDecode)
         _ = mpv_set_option_string(handle, "hwdec", hwdec)
-        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec) safety=\(MPVSafety.currentLevel)")
+        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec) safety=\(MPVSafety.currentLevel) renderer=sw")
         _ = mpv_set_option_string(handle, "subs-match-os-language", "yes")
         _ = mpv_set_option_string(handle, "subs-fallback", "yes")
         _ = mpv_set_option_string(handle, "sub-auto", "no")
@@ -441,15 +378,19 @@ final class MPVPlayerController: UIViewController {
         // 网盘大文件（几十 GB 的 REMUX / MKV）走本机 HTTP 代理：限制预读与解码队列，避免内存暴涨被 jetsam 杀掉
         _ = mpv_set_option_string(handle, "cache", "auto")
         _ = mpv_set_option_string(handle, "cache-on-disk", "no")
-        _ = mpv_set_option_string(handle, "cache-secs", "8")
-        _ = mpv_set_option_string(handle, "demuxer-readahead-secs", "4")
-        _ = mpv_set_option_string(handle, "demuxer-max-bytes", "50331648")
+        _ = mpv_set_option_string(handle, "cache-secs", "6")
+        _ = mpv_set_option_string(handle, "demuxer-readahead-secs", "3")
+        _ = mpv_set_option_string(handle, "demuxer-max-bytes", "33554432")
         _ = mpv_set_option_string(handle, "demuxer-max-back-bytes", "8388608")
         _ = mpv_set_option_string(handle, "vd-queue-enable", "yes")
         _ = mpv_set_option_string(handle, "vd-queue-max-bytes", "67108864")
         _ = mpv_set_option_string(handle, "vd-queue-max-samples", "4")
+        _ = mpv_set_option_string(handle, "hwdec-extra-frames", "2")
         _ = mpv_set_option_string(handle, "network-timeout", "15")
-        // HDR / 10-bit 4K：固定 SDR 输出（Metal 层为 bgra8Unorm）并关闭逐帧峰值直方图，降低 GPU 压力
+        // 音频：手机扬声器 / 耳机统一立体声输出，避开 iOS AudioUnit 在 DDP5.1 / Atmos 等多声道布局上的兼容问题
+        _ = mpv_set_option_string(handle, "ao", "audiounit")
+        _ = mpv_set_option_string(handle, "audio-channels", "stereo")
+        // HDR / 10-bit 4K：固定 SDR 输出（Metal 层为 bgra8Unorm）并关闭逐帧峰值直方图，降低 CPU / GPU 压力
         _ = mpv_set_option_string(handle, "tone-mapping", "bt.2390")
         _ = mpv_set_option_string(handle, "hdr-compute-peak", "no")
         _ = mpv_set_option_string(handle, "target-trc", "srgb")
@@ -460,50 +401,29 @@ final class MPVPlayerController: UIViewController {
             return
         }
 
-        // 在专用渲染队列上创建纹理缓存 / 离屏 FBO / render context（GL 上下文只在该队列上设为 current）
+        // 软件渲染上下文：不需要 GL 上下文 / 纹理缓存 / FBO，任何线程创建都可以；这里仍放在 renderQueue 上保持线程归属一致
         var rcStatus: Int32 = -1
-        var createdSlots = 0
         renderQueue.sync {
-            guard let context = glContext else { return }
-            guard EAGLContext.setCurrent(context) else { return }
-            var cache: CVOpenGLESTextureCache?
-            let cvStatus = CVOpenGLESTextureCacheCreate(kCFAllocatorDefault, nil, context, nil, &cache)
-            if cvStatus == kCVReturnSuccess, let cache {
-                textureCache = cache
-            }
-            Diag.log("mpv: texture cache status=\(cvStatus) ok=\(textureCache != nil)")
-            _ = allocateSlotsOnQueue(width: desiredWidth, height: desiredHeight)
-            createdSlots = slots.count
-            let api = UnsafeMutableRawPointer(mutating: (MPV_RENDER_API_TYPE_OPENGL as NSString).utf8String)
-            var initParams = mpv_opengl_init_params(
-                get_proc_address: { _, name in
-                    MPVPlayerController.getProcAddress(name)
-                },
-                get_proc_address_ctx: nil
-            )
-            withUnsafeMutablePointer(to: &initParams) { initParamsPointer in
-                var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
-                    mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, data: initParamsPointer),
-                    mpv_render_param()
-                ]
-                rcStatus = mpv_render_context_create(&renderContext, handle, &params)
-            }
-            if rcStatus >= 0, let gl = renderContext {
+            let api = UnsafeMutableRawPointer(mutating: (MPV_RENDER_API_TYPE_SW as NSString).utf8String)
+            var params = [
+                mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
+                mpv_render_param()
+            ]
+            rcStatus = mpv_render_context_create(&renderContext, handle, &params)
+            if rcStatus >= 0, let rc = renderContext {
                 mpv_render_context_set_update_callback(
-                    gl,
+                    rc,
                     mpvRenderUpdate,
                     UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
                 )
             } else {
                 renderContext = nil
             }
-            EAGLContext.setCurrent(nil)
         }
         if rcStatus < 0 {
-            Diag.log("mpv: render_context_create failed: \(String(cString: mpv_error_string(rcStatus)))")
+            Diag.log("mpv: render_context_create(sw) failed: \(String(cString: mpv_error_string(rcStatus)))")
         } else {
-            Diag.log("mpv: render context ok fbo=offscreen bgra8 slots=\(createdSlots)")
+            Diag.log("mpv: render context ok renderer=sw target=\(desiredWidth)x\(desiredHeight) mem=\(Int(Diag.memoryFootprintMB()))MB")
         }
         mpv_observe_property(handle, 0, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 0, "duration", MPV_FORMAT_DOUBLE)
@@ -519,33 +439,33 @@ final class MPVPlayerController: UIViewController {
         }, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()))
     }
 
-    // MARK: 离屏 FBO 槽位（仅 renderQueue 调用，GL 上下文为 current）
+    // MARK: 离屏目标槽位（仅 renderQueue 调用）
 
     private func allocateSlotsOnQueue(width: Int, height: Int) -> Bool {
         guard width >= 64, height >= 64 else { return false }
-        activateGLContext()
-        guard let created = makeSlotsOnQueue(width: width, height: height) else { return false }
-        // 旧槽位可能仍有 Metal 正在采样：移入待回收组，等其完成回调后（cleanupRetiredSlotsOnQueue）再删 GL 资源
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferMetalCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
+        ]
+        var created: [MPVRenderSlot] = []
+        for _ in 0..<MPVRenderSlot.slotCount {
+            var pixelBufferOut: CVPixelBuffer?
+            let status = CVPixelBufferCreate(
+                kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBufferOut
+            )
+            guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+                Diag.log("mpv: sw target alloc failed: CVPixelBufferCreate status=\(status)")
+                return false
+            }
+            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer))
+        }
+        // 旧槽位可能仍有 Metal 正在采样：移入待回收组，等其完成回调后再释放
         retireCurrentSlotsOnQueue()
         slots = created
         slotWidth = width
         slotHeight = height
-        let modeName = (slotMode == .iosurface ? "iosurface" : "readback") + ((created.first?.halfFloat ?? false) ? "-f16" : "-bgra")
-        Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=\(modeName) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        Diag.log("mpv: sw target allocated \(width)x\(height) slots=\(created.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
         return true
-    }
-
-    private func makeSlotsOnQueue(width: Int, height: Int) -> [MPVRenderSlot]? {
-        if slotMode == .auto, let cache = textureCache {
-            if let created = allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height) {
-                slotMode = .iosurface
-                return created
-            }
-            // 模拟器等环境不支持 OpenGLES 兼容 IOSurface（-6683）：退回普通 GL 纹理 FBO + glReadPixels 回读
-            Diag.log("mpv: iosurface fbo unavailable, fallback to readback")
-            slotMode = .readback
-        }
-        return allocateReadbackSlotsOnQueue(width: width, height: height)
     }
 
     private func retireCurrentSlotsOnQueue() {
@@ -553,197 +473,19 @@ final class MPVPlayerController: UIViewController {
         slots.removeAll()
         guard !old.isEmpty else { return }
         if old.allSatisfy({ !$0.inUse }) {
-            discardSlots(old)
-        } else {
-            retiredSlotGroups.append(old)
+            return
         }
+        retiredSlotGroups.append(old)
     }
 
     private func cleanupRetiredSlotsOnQueue() {
         guard !retiredSlotGroups.isEmpty else { return }
-        activateGLContext()
-        var remaining: [[MPVRenderSlot]] = []
-        for group in retiredSlotGroups {
-            if group.allSatisfy({ !$0.inUse }) {
-                discardSlots(group)
-            } else {
-                remaining.append(group)
-            }
-        }
-        retiredSlotGroups = remaining
+        retiredSlotGroups = retiredSlotGroups.filter { !$0.allSatisfy({ !$0.inUse }) }
     }
 
-    /// 零拷贝路径（真机）：CVPixelBuffer（IOSurface，OpenGLES + Metal 兼容）+ CVOpenGLESTextureCache 纹理 + FBO。
-    /// ES3 下优先 RGBA16F 半浮点 FBO（10-bit / HDR 4K 必需）；失败再退回 32BGRA。
-    private func allocateZeroCopySlotsOnQueue(cache: CVOpenGLESTextureCache, width: Int, height: Int) -> [MPVRenderSlot]? {
-        let supportsHalfFloat = glContext?.api == .openGLES3
-        if supportsHalfFloat,
-           let created = allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height, halfFloat: true) {
-            return created
-        }
-        if supportsHalfFloat {
-            Diag.log("mpv: zero-copy 16F fbo unavailable, fallback to bgra8")
-        }
-        return allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height, halfFloat: false)
-    }
-
-    private func allocateZeroCopySlotsOnQueue(cache: CVOpenGLESTextureCache, width: Int, height: Int, halfFloat: Bool) -> [MPVRenderSlot]? {
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferMetalCompatibilityKey: true,
-            kCVPixelBufferOpenGLESCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
-        ]
-        let pixelFormat = halfFloat ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
-        let internalFormat: GLint = halfFloat ? MPVGLFormat.rgba16F : GL_RGBA
-        let textureFormat: GLenum = halfFloat ? GLenum(GL_RGBA) : GLenum(GL_BGRA)
-        let textureType: GLenum = halfFloat ? MPVGLFormat.halfFloat : GLenum(GL_UNSIGNED_BYTE)
-        var created: [MPVRenderSlot] = []
-        for _ in 0..<MPVRenderSlot.slotCount {
-            var pixelBufferOut: CVPixelBuffer?
-            let pbStatus = CVPixelBufferCreate(
-                kCFAllocatorDefault, width, height, pixelFormat, attrs as CFDictionary, &pixelBufferOut
-            )
-            guard pbStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
-                Diag.log("mpv: zero-copy fbo failed: CVPixelBufferCreate status=\(pbStatus) halfFloat=\(halfFloat)")
-                discardSlots(created)
-                return nil
-            }
-            var cvTextureOut: CVOpenGLESTexture?
-            let texStatus = CVOpenGLESTextureCacheCreateTextureFromImage(
-                kCFAllocatorDefault, cache, pixelBuffer, nil,
-                GLenum(GL_TEXTURE_2D), internalFormat,
-                GLsizei(width), GLsizei(height),
-                textureFormat, textureType,
-                0, &cvTextureOut
-            )
-            guard texStatus == kCVReturnSuccess, let cvTexture = cvTextureOut else {
-                Diag.log("mpv: zero-copy fbo failed: CreateTextureFromImage status=\(texStatus) halfFloat=\(halfFloat)")
-                discardSlots(created)
-                return nil
-            }
-            let textureName = CVOpenGLESTextureGetName(cvTexture)
-            guard let fbo = makeFramebufferOnQueue(textureName: textureName) else {
-                discardSlots(created)
-                return nil
-            }
-            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: cvTexture, textureName: textureName, fbo: fbo, zeroCopy: true, halfFloat: halfFloat))
-        }
-        return created
-    }
-
-    /// 回读路径（模拟器 / 无 OpenGLES 兼容 IOSurface 的环境）：普通 GL 纹理 FBO + Metal 兼容 CVPixelBuffer。
-    /// ES3 下同样优先 RGBA16F + 64RGBAHalf，失败退回 32BGRA。
-    private func allocateReadbackSlotsOnQueue(width: Int, height: Int) -> [MPVRenderSlot]? {
-        let supportsHalfFloat = glContext?.api == .openGLES3
-        if supportsHalfFloat,
-           let created = allocateReadbackSlotsOnQueue(width: width, height: height, halfFloat: true) {
-            return created
-        }
-        if supportsHalfFloat {
-            Diag.log("mpv: readback 16F fbo unavailable, fallback to bgra8")
-        }
-        return allocateReadbackSlotsOnQueue(width: width, height: height, halfFloat: false)
-    }
-
-    private func allocateReadbackSlotsOnQueue(width: Int, height: Int, halfFloat: Bool) -> [MPVRenderSlot]? {
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferMetalCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
-        ]
-        let pixelFormat = halfFloat ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
-        var created: [MPVRenderSlot] = []
-        for _ in 0..<MPVRenderSlot.slotCount {
-            var pixelBufferOut: CVPixelBuffer?
-            var pbStatus = CVPixelBufferCreate(
-                kCFAllocatorDefault, width, height, pixelFormat, attrs as CFDictionary, &pixelBufferOut
-            )
-            if pbStatus != kCVReturnSuccess || pixelBufferOut == nil {
-                pbStatus = CVPixelBufferCreate(kCFAllocatorDefault, width, height, pixelFormat, nil, &pixelBufferOut)
-            }
-            guard pbStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
-                Diag.log("mpv: readback fbo failed: CVPixelBufferCreate status=\(pbStatus) halfFloat=\(halfFloat)")
-                discardSlots(created)
-                return nil
-            }
-            var texture: GLuint = 0
-            glGenTextures(1, &texture)
-            glBindTexture(GLenum(GL_TEXTURE_2D), texture)
-            glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MIN_FILTER), GL_LINEAR)
-            glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MAG_FILTER), GL_LINEAR)
-            glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_S), GL_CLAMP_TO_EDGE)
-            glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_T), GL_CLAMP_TO_EDGE)
-            if halfFloat {
-                glTexImage2D(
-                    GLenum(GL_TEXTURE_2D), 0, MPVGLFormat.rgba16F, GLsizei(width), GLsizei(height), 0,
-                    GLenum(GL_RGBA), MPVGLFormat.halfFloat, nil
-                )
-            } else {
-                glTexImage2D(
-                    GLenum(GL_TEXTURE_2D), 0, GL_RGBA, GLsizei(width), GLsizei(height), 0,
-                    GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil
-                )
-            }
-            glBindTexture(GLenum(GL_TEXTURE_2D), 0)
-            guard texture != 0, let fbo = makeFramebufferOnQueue(textureName: texture) else {
-                if texture != 0 {
-                    var tex = texture
-                    glDeleteTextures(1, &tex)
-                }
-                discardSlots(created)
-                return nil
-            }
-            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: nil, textureName: texture, fbo: fbo, zeroCopy: false, halfFloat: halfFloat))
-        }
-        return created
-    }
-
-    private func makeFramebufferOnQueue(textureName: GLuint) -> GLuint? {
-        var fbo: GLuint = 0
-        glGenFramebuffers(1, &fbo)
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), fbo)
-        glFramebufferTexture2D(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_TEXTURE_2D), textureName, 0)
-        let status = glCheckFramebufferStatus(GLenum(GL_FRAMEBUFFER))
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
-        guard status == GLenum(GL_FRAMEBUFFER_COMPLETE) else {
-            Diag.log("mpv: fbo incomplete status=0x\(String(status, radix: 16)) tex=\(textureName)")
-            var failed = fbo
-            glDeleteFramebuffers(1, &failed)
-            return nil
-        }
-        return fbo
-    }
-
-    private func discardSlots(_ list: [MPVRenderSlot]) {
-        for slot in list {
-            if slot.fbo != 0 {
-                glDeleteFramebuffers(1, &slot.fbo)
-                slot.fbo = 0
-            }
-            if !slot.zeroCopy, slot.textureName != 0 {
-                var tex = slot.textureName
-                glDeleteTextures(1, &tex)
-            }
-        }
-    }
-
-    private func releaseSlotsOnQueue() {
-        activateGLContext()
-        discardSlots(slots)
-        slots.removeAll()
-        for group in retiredSlotGroups {
-            discardSlots(group)
-        }
-        retiredSlotGroups.removeAll()
-        slotWidth = 0
-        slotHeight = 0
-        if let cache = textureCache {
-            CVOpenGLESTextureCacheFlush(cache, 0)
-        }
-    }
-
-    /// 离屏 FBO 尺寸：mpv 会把画面铺满整个 FBO，因此 FBO 按「视频显示宽高比（dwidth×dheight）在 drawable 内等比缩放」分配，
-    /// 余下的黑边由 Metal 只绘制 FBO 对应大小的四边形实现。
-    private func fittedFBOSize() -> (width: Int, height: Int) {
+    /// 离屏目标尺寸：mpv 会把画面缩放铺满整个目标，因此目标按「视频显示宽高比（dwidth×dheight）在 drawable 内等比缩放」分配，
+    /// 余下的黑边由 Metal 只绘制目标对应大小的四边形实现。
+    private func fittedTargetSize() -> (width: Int, height: Int) {
         let maxW = max(64, desiredWidth)
         let maxH = max(64, desiredHeight)
         let vw = videoDisplayWidth
@@ -756,7 +498,7 @@ final class MPVPlayerController: UIViewController {
     }
 
     private func reallocateSlotsIfNeededOnQueue() {
-        let target = fittedFBOSize()
+        let target = fittedTargetSize()
         if !slots.isEmpty, slotWidth == target.width, slotHeight == target.height { return }
         _ = allocateSlotsOnQueue(width: target.width, height: target.height)
     }
@@ -771,18 +513,20 @@ final class MPVPlayerController: UIViewController {
             guard self.desiredWidth != width || self.desiredHeight != height else { return }
             self.desiredWidth = width
             self.desiredHeight = height
-            Diag.log("mpv: fbo desired \(width)x\(height)")
+            Diag.log("mpv: target desired \(width)x\(height)")
             self.reallocateSlotsIfNeededOnQueue()
+            if !self.isBlocked(), self.renderContext != nil {
+                self.scheduleRender()
+            }
         }
     }
 
-    // MARK: 前后台（后台禁止 GL / Metal 命令）
+    // MARK: 前后台（后台不渲染）
 
     private func observeAppLifecycle() {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
@@ -790,50 +534,25 @@ final class MPVPlayerController: UIViewController {
         stateLock.lock()
         renderingPaused = true
         stateLock.unlock()
-        // 同步排空渲染队列；允许访问 GL 时 glFinish + 清理纹理缓存并释放当前上下文
-        onRenderQueueSync { [weak self] in
-            guard let self else { return }
-            if self.canUseGLNow() {
-                self.activateGLContext()
-                glFinish()
-                if let cache = self.textureCache {
-                    CVOpenGLESTextureCacheFlush(cache, 0)
-                }
-                EAGLContext.setCurrent(nil)
-            }
-        }
     }
 
     @objc private func appDidEnterBackground() {
         stateLock.lock()
         renderingPaused = true
-        glAllowed = false
         stateLock.unlock()
-    }
-
-    @objc private func appWillEnterForeground() {
-        // 保持门关闭，直到 didBecomeActive（部分场景切换此时仍报告 .background）
     }
 
     @objc private func appDidBecomeActive() {
         stateLock.lock()
-        glAllowed = true
         renderingPaused = false
         stateLock.unlock()
         scheduleRender()
     }
 
-    private func canUseGLNow() -> Bool {
-        stateLock.lock()
-        let allowed = glAllowed
-        stateLock.unlock()
-        return allowed && glContext != nil && UIApplication.shared.applicationState != .background
-    }
-
     private func isBlocked() -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return shuttingDown || renderingPaused || !glAllowed
+        return shuttingDown || renderingPaused
     }
 
     // MARK: 播放控制
@@ -853,6 +572,7 @@ final class MPVPlayerController: UIViewController {
         stableReported = false
         lastPosLogBucket = -1
         aspectRefreshed = false
+        renderFailureLogged = false
         let fields = headers
             .filter { !$0.key.isEmpty && !$0.value.isEmpty && $0.key.lowercased() != "range" }
             .map { "\($0.key): \($0.value)" }
@@ -919,8 +639,7 @@ final class MPVPlayerController: UIViewController {
         teardownOnMain()
     }
 
-    /// 释放顺序遵循 libmpv 约定：停绘制 → 清更新回调 → 在渲染队列（GL 上下文为当前）释放 render context
-    /// → 释放离屏槽位 → 最后在事件队列 `mpv_terminate_destroy`。
+    /// 释放顺序遵循 libmpv 约定：停绘制 → 清更新回调 → 在渲染队列释放 render context → 最后在事件队列 `mpv_terminate_destroy`。
     private func teardownOnMain() {
         stateLock.lock()
         if shuttingDown {
@@ -931,7 +650,7 @@ final class MPVPlayerController: UIViewController {
         renderingPaused = true
         stateLock.unlock()
         let handle = mpv
-        let gl = renderContext
+        let rc = renderContext
         mpv = nil
         renderContext = nil
         pendingLoad = nil
@@ -942,27 +661,12 @@ final class MPVPlayerController: UIViewController {
         onError = nil
         onRenderQueueSync { [weak self] in
             guard let self else { return }
-            if let gl {
-                mpv_render_context_set_update_callback(gl, nil, nil)
-                if self.canUseGLNow() {
-                    self.activateGLContext()
-                    mpv_render_context_free(gl)
-                }
+            if let rc {
+                mpv_render_context_set_update_callback(rc, nil, nil)
+                mpv_render_context_free(rc)
             }
-            if self.canUseGLNow() {
-                self.activateGLContext()
-                self.releaseSlotsOnQueue()
-                if let cache = self.textureCache {
-                    CVOpenGLESTextureCacheFlush(cache, 0)
-                    self.textureCache = nil
-                }
-                EAGLContext.setCurrent(nil)
-            } else {
-                self.slots.removeAll()
-                self.retiredSlotGroups.removeAll()
-                self.textureCache = nil
-            }
-            self.glContext = nil
+            self.slots.removeAll()
+            self.retiredSlotGroups.removeAll()
         }
         if let handle {
             // 保证 terminate 期间 self 仍存活（唤醒回调持有 self 的 unretained 指针）
@@ -1025,7 +729,7 @@ final class MPVPlayerController: UIViewController {
                         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         let lower = level.lowercased()
                         let isProblem = lower.contains("error") || lower.contains("fatal") || lower.contains("warn")
-                        let infoPrefixes = ["cplayer", "vd", "vo", "gl", "libmpv_render", "hwdec", "lavf", "demux", "stream", "ao", "file"]
+                        let infoPrefixes = ["cplayer", "vd", "vo", "gl", "libmpv_render", "hwdec", "lavf", "demux", "stream", "ao", "file", "sws", "zimg"]
                         let isKeyInfo = lower.contains("info") && infoPrefixes.contains { prefix.contains($0) }
                         if !trimmed.isEmpty, isProblem || isKeyInfo {
                             Diag.log("mpv: [\(prefix)] \(String(trimmed.prefix(240)))")
@@ -1111,7 +815,7 @@ final class MPVPlayerController: UIViewController {
                 }
                 if !self.isBlocked(), self.renderContext != nil {
                     self.reallocateSlotsIfNeededOnQueue()
-                    self.renderOnQueue()
+                    self.scheduleRender()
                 }
             }
         default:
@@ -1120,7 +824,7 @@ final class MPVPlayerController: UIViewController {
     }
 
     /// 在事件线程读取视频显示尺寸（dwidth/dheight，含宽高比修正；取不到时退回 width/height），
-    /// 交给渲染队列按「视频宽高比在 drawable 内等比缩放」重新分配离屏 FBO。
+    /// 交给渲染队列按「视频宽高比在 drawable 内等比缩放」重新分配离屏目标。
     @discardableResult
     private func refreshVideoAspectFromEventThread() -> Bool {
         guard let handle = mpv else { return false }
@@ -1144,10 +848,11 @@ final class MPVPlayerController: UIViewController {
             if self.videoDisplayWidth == vw, self.videoDisplayHeight == vh { return }
             self.videoDisplayWidth = vw
             self.videoDisplayHeight = vh
-            Diag.log("mpv: video display \(vw)x\(vh) -> fbo \(self.fittedFBOSize().width)x\(self.fittedFBOSize().height)")
+            let target = self.fittedTargetSize()
+            Diag.log("mpv: video display \(vw)x\(vh) -> target \(target.width)x\(target.height)")
             if !self.isBlocked(), self.renderContext != nil {
                 self.reallocateSlotsIfNeededOnQueue()
-                self.renderOnQueue()
+                self.scheduleRender()
             }
         }
         return true
@@ -1169,12 +874,12 @@ final class MPVPlayerController: UIViewController {
         }
     }
 
-    // MARK: 渲染（专用串行 renderQueue，独占 EAGLContext）
+    // MARK: 渲染（专用串行 renderQueue，调用 libmpv 软件渲染 API）
 
     /// mpv 更新回调（mpv 内部线程）：合并调度到渲染队列，不在回调里直接调用任何 mpv_render_* 接口。
     fileprivate func scheduleRender() {
         stateLock.lock()
-        if shuttingDown || renderingPaused || !glAllowed {
+        if shuttingDown || renderingPaused {
             stateLock.unlock()
             return
         }
@@ -1203,35 +908,45 @@ final class MPVPlayerController: UIViewController {
 
     private func renderOnQueue() {
         guard !isBlocked() else { return }
-        guard let gl = renderContext, mpv != nil else { return }
+        guard let rc = renderContext, mpv != nil else { return }
         reallocateSlotsIfNeededOnQueue()
         guard !slots.isEmpty else { return }
-        activateGLContext()
-        _ = mpv_render_context_update(gl)
-        guard let slot = slots.first(where: { !$0.inUse }) else {
-            // 3 个槽位都被 Metal 占用：跳过本帧（不阻塞 mpv 的渲染节拍），等槽位释放后由下一次更新回调补上
-            skipFrameOnQueue(gl)
+        _ = mpv_render_context_update(rc)
+        // 3 个槽位都被 Metal 占用：跳过本帧（不阻塞 mpv 的节拍），槽位释放后会重新调度补上最新帧
+        guard let slot = slots.first(where: { !$0.inUse }) else { return }
+        let width = slotWidth
+        let height = slotHeight
+        guard width > 0, height > 0 else { return }
+        CVPixelBufferLockBaseAddress(slot.pixelBuffer, [])
+        guard let base = CVPixelBufferGetBaseAddress(slot.pixelBuffer) else {
+            CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, [])
             return
         }
-        var fbo = mpv_opengl_fbo(fbo: Int32(slot.fbo), w: Int32(slotWidth), h: Int32(slotHeight), internal_format: slot.halfFloat ? MPVGLFormat.rgba16F : 0)
-        var flip: CInt = 0
+        var size: [Int32] = [Int32(width), Int32(height)]
+        var lineSize = CVPixelBufferGetBytesPerRow(slot.pixelBuffer)
+        let format = UnsafeMutableRawPointer(mutating: ("bgr0" as NSString).utf8String)
         var renderStatus: Int32 = 0
-        withUnsafeMutablePointer(to: &fbo) { fboPointer in
-            withUnsafeMutablePointer(to: &flip) { flipPointer in
+        size.withUnsafeMutableBytes { sizePointer in
+            withUnsafeMutablePointer(to: &lineSize) { stridePointer in
                 var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: fboPointer),
-                    mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: flipPointer),
+                    mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePointer.baseAddress),
+                    mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: format),
+                    mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: stridePointer),
+                    mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: base),
                     mpv_render_param()
                 ]
-                renderStatus = mpv_render_context_render(gl, &params)
+                renderStatus = mpv_render_context_render(rc, &params)
             }
         }
-        glFlush()
-        mpv_render_context_report_swap(gl)
-        guard renderStatus >= 0 else { return }
-        if !slot.zeroCopy {
-            readBackSlotOnQueue(slot)
+        CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, [])
+        guard renderStatus >= 0 else {
+            if !renderFailureLogged {
+                renderFailureLogged = true
+                Diag.log("mpv: sw render failed: \(String(cString: mpv_error_string(renderStatus)))")
+            }
+            return
         }
+        mpv_render_context_report_swap(rc)
         slot.inUse = true
         let pixelBuffer = slot.pixelBuffer
         let slotRef = slot
@@ -1240,7 +955,7 @@ final class MPVPlayerController: UIViewController {
         if !firstFrameLogged {
             firstFrameLogged = true
             Diag.stage("mpv-first-frame")
-            Diag.log("mpv: first frame fbo=\(slotWidth)x\(slotHeight) drawable=\(desiredWidth)x\(desiredHeight) renderer=metal slots=\(slots.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            Diag.log("mpv: first frame target=\(slotWidth)x\(slotHeight) drawable=\(desiredWidth)x\(desiredHeight) renderer=sw-metal slots=\(slots.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
         }
         if isBlocked() {
             slotRef.inUse = false
@@ -1258,63 +973,15 @@ final class MPVPlayerController: UIViewController {
         }
     }
 
-    /// 回读模式（模拟器等无 OpenGLES 兼容 IOSurface 的环境）：把 FBO 颜色读回 CVPixelBuffer 供 Metal 显示。
-    private func readBackSlotOnQueue(_ slot: MPVRenderSlot) {
-        let width = slotWidth
-        let height = slotHeight
-        guard width > 0, height > 0, slot.fbo != 0 else { return }
-        let halfFloat = slot.halfFloat
-        let tightRow = width * (halfFloat ? 8 : 4)
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(slot.pixelBuffer)
-        CVPixelBufferLockBaseAddress(slot.pixelBuffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, []) }
-        guard let base = CVPixelBufferGetBaseAddress(slot.pixelBuffer) else { return }
-        let readFormat: GLenum = halfFloat ? GLenum(GL_RGBA) : GLenum(GL_BGRA)
-        let readType: GLenum = halfFloat ? MPVGLFormat.halfFloat : GLenum(GL_UNSIGNED_BYTE)
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), slot.fbo)
-        glPixelStorei(GLenum(GL_PACK_ALIGNMENT), 4)
-        if bytesPerRow == tightRow {
-            glReadPixels(0, 0, GLsizei(width), GLsizei(height), readFormat, readType, base)
-        } else {
-            let scratch = UnsafeMutableRawPointer.allocate(byteCount: tightRow * height, alignment: 16)
-            defer { scratch.deallocate() }
-            glReadPixels(0, 0, GLsizei(width), GLsizei(height), readFormat, readType, scratch)
-            let source = scratch.assumingMemoryBound(to: UInt8.self)
-            let destination = base.assumingMemoryBound(to: UInt8.self)
-            for row in 0..<height {
-                memcpy(destination + row * bytesPerRow, source + row * tightRow, tightRow)
-            }
-        }
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
-    }
-
-    private func skipFrameOnQueue(_ gl: OpaquePointer) {        var skip: CInt = 1
-        var blockForTarget: CInt = 0
-        withUnsafeMutablePointer(to: &skip) { skipPointer in
-            withUnsafeMutablePointer(to: &blockForTarget) { blockPointer in
-                var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_SKIP_RENDERING, data: skipPointer),
-                    mpv_render_param(type: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, data: blockPointer),
-                    mpv_render_param()
-                ]
-                _ = mpv_render_context_render(gl, &params)
-            }
-        }
-        mpv_render_context_report_swap(gl)
-    }
-
-    /// Metal 完成一帧后释放槽位；若期间视图尺寸或视频宽高比变化，重新分配槽位并补渲染一帧。
+    /// Metal 完成一帧后释放槽位，并重新调度渲染（若期间有被跳过的帧 / 尺寸变化）。
     private func releaseSlotAsync(_ slot: MPVRenderSlot) {
         renderQueue.async { [weak self] in
             guard let self else { return }
             slot.inUse = false
             self.cleanupRetiredSlotsOnQueue()
-            let target = self.fittedFBOSize()
-            if self.slotWidth != target.width || self.slotHeight != target.height {
-                self.reallocateSlotsIfNeededOnQueue()
-                if !self.isBlocked(), self.renderContext != nil {
-                    self.renderOnQueue()
-                }
+            self.reallocateSlotsIfNeededOnQueue()
+            if !self.isBlocked(), self.renderContext != nil {
+                self.scheduleRender()
             }
         }
     }
@@ -1337,18 +1004,6 @@ final class MPVPlayerController: UIViewController {
             Diag.log("mpv: command \(name) failed: \(String(cString: mpv_error_string(status)))")
         }
     }
-
-    private static func getProcAddress(_ name: UnsafePointer<Int8>?) -> UnsafeMutableRawPointer? {
-        guard let name else { return nil }
-        if let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) {
-            return symbol
-        }
-        guard let symbolName = CFStringCreateWithCString(kCFAllocatorDefault, name, CFStringBuiltInEncodings.ASCII.rawValue) else {
-            return nil
-        }
-        let identifier = CFBundleGetBundleWithIdentifier("com.apple.opengles" as CFString)
-        return CFBundleGetFunctionPointerForName(identifier, symbolName)
-    }
 }
 
 /// mpv render 更新回调（mpv 内部线程）：只做合并调度，不在回调里调用任何 mpv_render_* 接口。
@@ -1360,7 +1015,7 @@ private func mpvRenderUpdate(_ ctx: UnsafeMutableRawPointer?) {
 
 // MARK: - SwiftUI 承载
 
-/// 把已创建的 `MPVPlayerController`（离屏 FBO + Metal 显示）嵌入 SwiftUI 视图层级。
+/// 把已创建的 `MPVPlayerController`（libmpv 软件渲染 + Metal 显示）嵌入 SwiftUI 视图层级。
 struct MPVHostView: UIViewControllerRepresentable {
     let controller: MPVPlayerController
 
