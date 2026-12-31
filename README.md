@@ -2,7 +2,46 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.1 / VBoxTV**，[run 52856934484](https://github.com/MIX77Q/tvbox-ios/actions/runs/52856934484) 15/15 步全绿：模拟器编译检查 + 138 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.1 build 15，36,054,019 bytes，修复真机 libmpv MKV 闪退：`videotoolbox-copy` 硬解 + OpenGL ES 3 + 主线程安全渲染/销毁 + 自动降级自愈，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.1-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.1/`（历史版本报告：v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.2 / VBoxTV**，[run 52871220447](https://github.com/MIX77Q/tvbox-ios/actions/runs/52871220447) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.2 build 16，36,040,821 bytes，底部液态玻璃导航 + 直播入口移至「全部站点」+ 搜索当前站点 + 设置页精简合并，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.2-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.2/`（历史版本报告：v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.2：液态玻璃底部导航、直播入口迁移、搜索当前站点、设置页精简
+
+### 1. 底部导航（iOS 液态玻璃风格）
+
+- `FloatingNavBar` 重写：`ultraThinMaterial` 胶囊 + 多段镜面高光 / 底部折射压暗 + 左上强镜面 → 中段透明 → 右下回光的液态描边 + 内层玻璃厚度细线 + 柔和落影与主题色光晕。
+- 选中页签为浮起的液态玻璃胶囊（镜面填充 + 强调色晕染 + 高光描边 + 双层阴影），`matchedGeometryEffect` 在「首页 / 记录 / 设置」三页签间以弹簧动画滑动（`RootView.select` 改 `.spring(response: 0.34, dampingFraction: 0.82)`）。
+- 底部只剩 3 个页签；原「直播」按钮删除。
+
+### 2. 直播入口移至首页「全部站点」
+
+- 首页顶栏网格按钮打开的「全部站点」面板顶部新增直播入口卡片（「N 个直播源 · 进入频道列表」/「当前配置暂无直播源」）；点击后 `onDismiss` 衔接进入 `LiveView`，避免 sheet 与全屏页同时呈现。
+- 设置页「直播」项与 `onOpenLive` 回调删除；`LiveView` 空态文案改为提示通过「全部站点」切换配置或在「配置源与检查」刷新。
+- 首页顶栏刷新圆钮删除（下拉刷新保留）。
+
+### 3. 搜索新增「当前站点」
+
+- `SearchScope { site, config, all }`：搜索页 Chip 改为「当前站点 / 当前配置 / 全部配置（N）」，持久化 `search.scope`（兼容旧 `search.scopeAll`）。
+- 选「当前站点」时显示「仅搜索首页当前站点：站点名」，仅以 `HomeSiteResolver` 解析出的首页当前站点为目标；站点不支持搜索时给出可切换范围的提示。
+- 首页与搜索页共用 `HomeSiteResolver.pick(from:savedKey:)`、`AppStore.resolvedHomeSite()`、`rememberHomeSite(_:)`（解析或切换站点即写回 `home.site.<configID>`）。
+
+### 4. 设置页精简
+
+- 「点播」与「源检查」合并并改名 **配置源与检查**：配置源列表（切换 / 刷新 / 删除 / 添加）+ 引擎覆盖 / 多仓子仓库 + 内嵌源检查面板（汇总、重新检查、分享、明细）。
+- 删除「偏好设置」（默认启动页页面与路由；`StartTab` 模型保留，旧偏好仍生效）、删除独立「清除缓存」（仅保留「数据管理」里的清除缓存，并补充清空内存图片缓存）。
+- 去掉设置页顶部「设置」大标题与「搜索设置项」搜索框；列表精简为 6 项：配置源与检查 / 外观设置 / 播放设置 / 数据管理 / 诊断日志 / 关于。
+
+### 5. CI 实测结果（v2.0.2，run 52871220447，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过**（x86_64 + arm64） |
+| 纯逻辑断言 | **142 条全部 PASS，0 FAIL**（新增 `AppTab.no-live`、`SearchScope.titles`、`SearchScope.resolve`、`HomeSiteResolver.pick`） |
+| 断言门禁 | `all assertions passed: 142` |
+| libmpv 探针 | `mpv: gl context=es3` → `render context ok` → `stream opened dur=6.0 video=H.264` → `file loaded kind=mpv dur=6.0 mem=36MB` → `first frame 1206x2622` |
+| UI 探针 | 11 页全部 `ALIVE`、截图 **11/11 attempt 1 通过**、0 崩溃报告 |
+| 设备包 | `2.0.2(16)`，36,040,821 bytes；97 framework（含 Libmpv / Python）；未签名 |
+
+报告与截图：`dist/v2.0.2-自检报告.md`、`dist/ui-probe-v2.0.2/`。真机待确认：液态导航观感与切页滑动、全部站点面板顶部直播入口跳转、设置页 6 项精简与源检查内嵌、搜索「当前站点」范围与站点联动。
 
 ## v2.0.1：修复真机 libmpv MKV 播放闪退（copy 硬解 + GLES3 + 崩溃自愈）
 
