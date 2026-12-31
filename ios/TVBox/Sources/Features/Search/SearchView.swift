@@ -29,6 +29,27 @@ enum SearchKit {
     }
 }
 
+/// 搜索范围：当前站点（首页选中站点） / 当前配置（当前配置下全部可搜索站点） / 全部配置。
+enum SearchScope: String, CaseIterable, Identifiable {
+    case site, config, all
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .site: return "当前站点"
+        case .config: return "当前配置"
+        case .all: return "全部配置"
+        }
+    }
+
+    /// 解析持久化的范围值；新键为空时兼容旧版 `search.scopeAll` 开关。
+    static func resolve(raw: String, legacyAll: Bool) -> SearchScope {
+        if let scope = SearchScope(rawValue: raw) { return scope }
+        return legacyAll ? .all : .config
+    }
+}
+
 struct SearchSection: Identifiable {
     let id: String
     let siteName: String
@@ -45,12 +66,12 @@ private struct SearchTarget: Sendable {
     let configURL: URL
 }
 
-/// 聚合搜索页：支持「当前配置 / 全部配置」范围切换、搜索历史、站点筛选、进度与停止、结果统计。
+/// 聚合搜索页：支持「当前站点 / 当前配置 / 全部配置」范围切换、搜索历史、站点筛选、进度与停止、结果统计。
 struct SearchView: View {
     @EnvironmentObject private var store: AppStore
     var initialQuery: String = ""
     var onClose: (() -> Void)? = nil
-    @AppStorage("search.scopeAll") private var scopeAll = false
+    @AppStorage("search.scope") private var scopeRaw = ""
 
     @State private var keyword: String
     @State private var results: [SearchSection] = []
@@ -75,6 +96,14 @@ struct SearchView: View {
 
     private var canSearch: Bool {
         !searching && !SearchKit.normalizeKeyword(keyword).isEmpty
+    }
+
+    private var scope: SearchScope {
+        SearchScope.resolve(raw: scopeRaw, legacyAll: UserDefaults.standard.bool(forKey: "search.scopeAll"))
+    }
+
+    private var currentSite: Site? {
+        store.resolvedHomeSite()
     }
 
     private var totalResultCount: Int {
@@ -169,15 +198,30 @@ struct SearchView: View {
             .padding(.top, 6)
 
             HStack(spacing: 8) {
-                filterChip(title: "当前配置", selected: !scopeAll) {
-                    scopeAll = false
+                filterChip(title: SearchScope.site.title, selected: scope == .site) {
+                    scopeRaw = SearchScope.site.rawValue
                 }
-                filterChip(title: "全部配置（\(store.entries.count)）", selected: scopeAll) {
-                    scopeAll = true
+                filterChip(title: SearchScope.config.title, selected: scope == .config) {
+                    scopeRaw = SearchScope.config.rawValue
+                }
+                filterChip(title: "全部配置（\(store.entries.count)）", selected: scope == .all) {
+                    scopeRaw = SearchScope.all.rawValue
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
+
+            if scope == .site {
+                HStack(spacing: 5) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                    Text(currentSite.map { "仅搜索首页当前站点：\($0.name)" } ?? "当前还没有可用站点")
+                        .lineLimit(1)
+                }
+                .font(.system(size: 11))
+                .foregroundColor(Palette.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+            }
         }
         .padding(.bottom, 8)
     }
@@ -205,14 +249,14 @@ struct SearchView: View {
                         NoteView(
                             icon: "magnifyingglass",
                             title: "没有找到结果",
-                            message: message ?? "换个关键词试试，或切换到「全部配置」"
+                            message: message ?? "换个关键词试试，或切换搜索范围（当前站点 / 当前配置 / 全部配置）"
                         )
                         .padding(.top, 18)
                     } else {
                         NoteView(
                             icon: "magnifyingglass",
                             title: "聚合搜索",
-                            message: "将在所选范围内的所有可用站点里同时查找，可切换「当前配置 / 全部配置」"
+                            message: "将在所选范围内的站点里同时查找，可切换「当前站点 / 当前配置 / 全部配置」"
                         )
                         .padding(.top, 18)
                     }
@@ -234,7 +278,7 @@ struct SearchView: View {
                                 Text("\(section.items.count) 条")
                                     .font(.system(size: 12))
                                     .foregroundColor(Palette.tertiary)
-                                if scopeAll, let entryName = store.entry(section.configID)?.name {
+                                if scope == .all, let entryName = store.entry(section.configID)?.name {
                                     Text(entryName)
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundColor(Palette.secondary)
@@ -405,7 +449,28 @@ struct SearchView: View {
 
     @MainActor
     private func makeTargets() -> (targets: [SearchTarget], error: String?) {
-        if scopeAll {
+        switch scope {
+        case .site:
+            guard let entry = store.activeEntry, let config = store.config(entry.id), let configURL = HTTP.makeURL(entry.url) else {
+                return ([], "请先在「设置 → 配置源与检查」中添加并激活一个配置源")
+            }
+            guard let site = currentSite else {
+                return ([], "当前配置没有可用站点，请先在首页选择站点")
+            }
+            guard site.isPlayable, site.searchable else {
+                return ([], "当前站点「\(site.name)」不支持搜索，可切换到「当前配置」或「全部配置」")
+            }
+            return ([SearchTarget(configID: entry.id, site: site, config: config, configURL: configURL)], nil)
+        case .config:
+            guard let entry = store.activeEntry, let config = store.config(entry.id), let configURL = HTTP.makeURL(entry.url) else {
+                return ([], "请先在「设置 → 配置源与检查」中添加并激活一个配置源")
+            }
+            let sites = config.sites.filter { $0.isPlayable && $0.searchable }
+            guard !sites.isEmpty else {
+                return ([], "当前配置没有可搜索的站点（站点可能全部依赖 Java 插件），可切换到「全部配置」")
+            }
+            return (sites.map { SearchTarget(configID: entry.id, site: $0, config: config, configURL: configURL) }, nil)
+        case .all:
             var list: [SearchTarget] = []
             for entry in store.entries {
                 guard let config = store.config(entry.id), let configURL = HTTP.makeURL(entry.url) else { continue }
@@ -414,18 +479,10 @@ struct SearchView: View {
                 }
             }
             if list.isEmpty {
-                return ([], "还没有已加载的配置源，请先在设置里刷新配置后再试")
+                return ([], "还没有已加载的配置源，请先在「设置 → 配置源与检查」中刷新配置后再试")
             }
             return (list, nil)
         }
-        guard let entry = store.activeEntry, let config = store.config(entry.id), let configURL = HTTP.makeURL(entry.url) else {
-            return ([], "请先在设置中添加并激活一个配置源")
-        }
-        let sites = config.sites.filter { $0.isPlayable && $0.searchable }
-        guard !sites.isEmpty else {
-            return ([], "当前配置没有可搜索的站点（站点可能全部依赖 Java 插件）")
-        }
-        return (sites.map { SearchTarget(configID: entry.id, site: $0, config: config, configURL: configURL) }, nil)
     }
 
     @MainActor
@@ -480,7 +537,7 @@ struct SearchView: View {
             if results.isEmpty {
                 message = failedCount > 0
                     ? "未找到结果（\(failedCount) 个站点请求失败，可稍后重试或切换范围）"
-                    : "所有站点均未返回结果（可尝试更短的关键词，或切换到「全部配置」）"
+                    : "所有站点均未返回结果（可尝试更短的关键词，或放宽搜索范围）"
             }
             return
         }

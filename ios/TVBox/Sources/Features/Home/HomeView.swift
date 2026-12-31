@@ -11,6 +11,7 @@ struct HomeView: View {
     @State private var path: [Route] = []
     @State private var showSourceSheet = false
     @State private var showSiteSheet = false
+    @State private var openLiveAfterSiteSheet = false
     @State private var siteFilter = ""
     @State private var alert: AlertMessage?
 
@@ -74,7 +75,7 @@ struct HomeView: View {
                 topBar
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .home, onSelect: onSelectTab, onLive: onLive)
+                FloatingNavBar(current: .home, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -84,7 +85,12 @@ struct HomeView: View {
                 Alert(title: Text("提示"), message: Text(item.text), dismissButton: .default(Text("好")))
             }
             .sheet(isPresented: $showSourceSheet) { sourceSheet }
-            .sheet(isPresented: $showSiteSheet) { siteSheet }
+            .sheet(isPresented: $showSiteSheet, onDismiss: {
+                // 「全部站点」里点直播：先收起 sheet，再打开直播全屏页，避免同时呈现冲突
+                guard openLiveAfterSiteSheet else { return }
+                openLiveAfterSiteSheet = false
+                onLive()
+            }) { siteSheet }
             .task(id: taskKey) { await prepareAndLoad() }
             .task(id: heroLoopKey) {
                 guard heroItems.count > 1 else { return }
@@ -109,7 +115,7 @@ struct HomeView: View {
             NoteView(
                 icon: "tray",
                 title: "还没有配置源",
-                message: "到「设置 → 点播」里添加 TVBox JSON 配置地址",
+                message: "到「设置 → 配置源与检查」里添加 TVBox JSON 配置地址",
                 actionTitle: "去设置",
                 action: onOpenSettings
             )
@@ -136,7 +142,7 @@ struct HomeView: View {
                         NoteView(
                             icon: "sparkles.tv",
                             title: "这个站点没有推荐内容",
-                            message: "可以在左上角切换站点，或到「设置 → 点播」管理配置源",
+                            message: "可以在左上角切换站点，或到「设置 → 配置源与检查」管理配置源",
                             actionTitle: "选择站点",
                             action: { showSourceSheet = true }
                         )
@@ -296,7 +302,6 @@ struct HomeView: View {
                 Spacer(minLength: 4)
 
                 GlassCircleButton(systemName: "square.grid.2x2.fill") { showSiteSheet = true }
-                GlassCircleButton(systemName: "arrow.clockwise") { Task { await refreshAll() } }
                 GlassCircleButton(systemName: "magnifyingglass") { onSearch("") }
             }
             .padding(.horizontal, 16)
@@ -494,9 +499,49 @@ struct HomeView: View {
         }
     }
 
+    /// 「全部站点」面板顶部的直播入口（原底部页签与设置里的直播入口合并到这里）。
+    private var liveEntryRow: some View {
+        let count = store.activeConfig?.lives.count ?? 0
+        return Button {
+            Haptics.tap()
+            openLiveAfterSiteSheet = true
+            showSiteSheet = false
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "play.tv.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.accent))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("直播")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Palette.text)
+                    Text(count > 0 ? "\(count) 个直播源 · 进入频道列表" : "当前配置暂无直播源")
+                        .font(.system(size: 11))
+                        .foregroundColor(Palette.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Palette.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleButtonStyle(scale: 0.98))
+        .cardStyle(radius: 18)
+    }
+
     private var siteSheet: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                liveEntryRow
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
                     TextField("筛选站点", text: $siteFilter)
@@ -548,20 +593,10 @@ struct HomeView: View {
     // MARK: - 数据加载
 
     private func resolveHomeSite() -> Site? {
-        let sites = playableSites
-        guard !sites.isEmpty else { return nil }
-        if let key = homeSiteKey, let match = sites.first(where: { $0.key == key }) {
+        if let key = homeSiteKey, let match = playableSites.first(where: { $0.key == key }) {
             return match
         }
-        if let id = configID,
-           let saved = UserDefaults.standard.string(forKey: "home.site.\(id.uuidString)"),
-           let match = sites.first(where: { $0.key == saved }) {
-            return match
-        }
-        return sites.first(where: { $0.kind == .cms })
-            ?? sites.first(where: { $0.kind == .xbpq })
-            ?? sites.first(where: { $0.kind == .js })
-            ?? sites.first
+        return store.resolvedHomeSite()
     }
 
     @MainActor
@@ -592,6 +627,7 @@ struct HomeView: View {
             return
         }
         homeSiteKey = site.key
+        store.rememberHomeSite(site)
         await load(site: site, configID: entry.id, config: config, resetCategory: true)
     }
 
@@ -671,7 +707,7 @@ struct HomeView: View {
         showSourceSheet = false
         guard site.key != homeSiteKey else { return }
         homeSiteKey = site.key
-        UserDefaults.standard.set(site.key, forKey: "home.site.\(id.uuidString)")
+        store.rememberHomeSite(site)
         categories = []
         selectedCategory = ""
         heroItems = []

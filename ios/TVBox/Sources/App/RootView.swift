@@ -29,15 +29,12 @@ struct RootView: View {
                 RecordsView(
                     onOpenSettings: { select(.settings) },
                     onSelectTab: { select($0) },
-                    onLive: { showLive = true },
                     onSearch: { query in openSearch(query) }
                 )
             }
             tabLayer(.settings) {
                 SettingsView(
-                    onOpenLive: { showLive = true },
-                    onSelectTab: { select($0) },
-                    onSearch: { query in openSearch(query) }
+                    onSelectTab: { select($0) }
                 )
             }
         }
@@ -118,7 +115,7 @@ struct RootView: View {
     private func select(_ target: AppTab) {
         guard target != tab else { return }
         visitedTabs.insert(target)
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
             tab = target
         }
     }

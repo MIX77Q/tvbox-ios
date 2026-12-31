@@ -602,10 +602,24 @@ enum SelfTest {
             verify("MPVSafety.hwdec", MPVSafety.hwdec(level: 0, hardware: true, simulator: false) == "videotoolbox-copy" && MPVSafety.hwdec(level: 0, hardware: false, simulator: false) == "no" && MPVSafety.hwdec(level: 1, hardware: true, simulator: false) == "no" && MPVSafety.hwdec(level: 2, hardware: true, simulator: false) == "no" && MPVSafety.hwdec(level: 0, hardware: true, simulator: true) == "no")
             verify("MPVSafety.effectiveKind", MPVSafety.effectiveKind(requested: .mpv, level: 0) == .mpv && MPVSafety.effectiveKind(requested: .mpv, level: 1) == .mpvSoft && MPVSafety.effectiveKind(requested: .mpvSoft, level: 1) == .mpvSoft && MPVSafety.effectiveKind(requested: .mpv, level: 2) == .mpvSoft && MPVSafety.effectiveKind(requested: .avplayer, level: 1) == .avplayer)
 
-            // 16.2 底部页签（追剧已并入记录页）
+            // 16.2 底部页签（追剧已并入记录页；直播移至首页「全部站点」）
             verify("AppTab.three-tabs", AppTab.allCases.map(\.rawValue) == ["home", "records", "settings"], AppTab.allCases.map(\.rawValue).joined(separator: ","))
             verify("AppTab.no-following", !AppTab.allCases.map(\.title).contains("追剧"))
+            verify("AppTab.no-live", AppTab.allCases.count == 3 && !AppTab.allCases.map(\.title).contains("直播"))
             verify("StartTab.no-following", AppSettings.StartTab.allCases.map(\.rawValue) == ["home", "records", "settings"])
+
+            // 16.3 搜索范围（当前站点 / 当前配置 / 全部配置）与首页当前站点解析
+            verify("SearchScope.titles", SearchScope.allCases.map(\.rawValue) == ["site", "config", "all"] && SearchScope.allCases.map(\.title) == ["当前站点", "当前配置", "全部配置"], SearchScope.allCases.map(\.title).joined(separator: ","))
+            verify("SearchScope.resolve", SearchScope.resolve(raw: "site", legacyAll: false) == .site && SearchScope.resolve(raw: "all", legacyAll: false) == .all && SearchScope.resolve(raw: "", legacyAll: false) == .config && SearchScope.resolve(raw: "", legacyAll: true) == .all && SearchScope.resolve(raw: "bogus", legacyAll: true) == .all && SearchScope.resolve(raw: "site", legacyAll: true) == .site)
+            let resolverSites: [Site] = [
+                Site(json: .object(["key": .string("js1"), "name": .string("JS 源"), "type": .number(1), "api": .string("./a.js")])),
+                Site(json: .object(["key": .string("cms1"), "name": .string("采集源"), "type": .number(1), "api": .string("http://example.com/api")])),
+                Site(json: .object(["key": .string("bad"), "name": .string("需插件"), "type": .number(3), "api": .string("csp_Bili")])),
+            ].compactMap { $0 }
+            let badOnly: [Site] = [
+                Site(json: .object(["key": .string("bad"), "name": .string("需插件"), "type": .number(3), "api": .string("csp_Bili")])),
+            ].compactMap { $0 }
+            verify("HomeSiteResolver.pick", resolverSites.count == 3 && HomeSiteResolver.pick(from: resolverSites, savedKey: nil)?.key == "cms1" && HomeSiteResolver.pick(from: resolverSites, savedKey: "js1")?.key == "js1" && HomeSiteResolver.pick(from: resolverSites, savedKey: "bad")?.key == "cms1" && HomeSiteResolver.pick(from: badOnly, savedKey: nil) == nil, HomeSiteResolver.pick(from: resolverSites, savedKey: nil)?.key ?? "nil")
         }
         let mpvCheck = MPVProbe.selfCheck()
         emit("SELFTEST mpv = \(mpvCheck.detail)")

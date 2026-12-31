@@ -635,7 +635,7 @@ struct CircleActionButton: View {
     }
 }
 
-// MARK: - 底部悬浮导航（首页 / 记录 / 直播 / 设置；追剧已并入记录页）
+// MARK: - 底部悬浮导航（iOS 液态玻璃胶囊：首页 / 记录 / 设置；直播已移至首页「全部站点」）
 
 enum AppTab: String, CaseIterable, Identifiable {
     case home, records, settings
@@ -661,52 +661,87 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 struct FloatingNavBar: View {
     let current: AppTab
-    var liveActive: Bool = false
     let onSelect: (AppTab) -> Void
-    let onLive: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var selectionNamespace
 
     var body: some View {
         let tones = GlassTones(colorScheme)
+        let dark = colorScheme == .dark
         HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
-                tabButton(tab)
-                if tab == .records {
-                    liveButton
-                }
+                tabButton(tab, tones: tones, dark: dark)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 6)
         .frame(height: 64)
+        // 液态玻璃主体：半透明材质 + 顶部镜面高光 + 底部折射压暗
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
-            Capsule().fill(
-                LinearGradient(colors: [Color.white.opacity(tones.sheenTop), Color.clear], startPoint: .top, endPoint: .center)
-            )
-            .allowsHitTesting(false)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.13 : 0.42), location: 0.0),
+                            .init(color: Color.white.opacity(dark ? 0.03 : 0.12), location: 0.42),
+                            .init(color: Color.clear, location: 0.62),
+                            .init(color: Color.black.opacity(dark ? 0.18 : 0.05), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .allowsHitTesting(false)
         )
+        // 液态玻璃边缘：左上强镜面描边 → 中段透明 → 右下回光
         .overlay(
-            Capsule().strokeBorder(
-                LinearGradient(colors: [Color.white.opacity(tones.strokeTop), Color.white.opacity(tones.strokeBottom + 0.04), Color.white.opacity(tones.strokeTop * 0.7)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1
-            )
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.62 : 0.96), location: 0.0),
+                            .init(color: Color.white.opacity(dark ? 0.12 : 0.32), location: 0.34),
+                            .init(color: Color.white.opacity(dark ? 0.16 : 0.42), location: 0.68),
+                            .init(color: Color.white.opacity(dark ? 0.40 : 0.78), location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+                .allowsHitTesting(false)
+        )
+        // 内层高光细线（玻璃厚度感）
+        .overlay(
+            Capsule()
+                .inset(by: 1.4)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(dark ? 0.20 : 0.55), Color.clear],
+                        startPoint: .top,
+                        endPoint: .center
+                    ),
+                    lineWidth: 0.6
+                )
+                .allowsHitTesting(false)
         )
         .shadow(color: Color.black.opacity(tones.shadow), radius: 18, y: 8)
-        .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 22, y: 4)
+        .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 26, y: 6)
     }
 
-    private func tabButton(_ tab: AppTab) -> some View {
+    private func tabButton(_ tab: AppTab, tones: GlassTones, dark: Bool) -> some View {
         let selected = current == tab
         return Button {
             guard !selected else { return }
             Haptics.select()
             onSelect(tab)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: tab.icon(selected: selected))
-                    .font(.system(size: 19, weight: .medium))
-                    .scaleEffect(selected ? 1.06 : 1.0)
-                    .animation(.easeOut(duration: 0.18), value: selected)
+                    .font(.system(size: 19, weight: selected ? .semibold : .medium))
+                    .frame(height: 22)
+                    .scaleEffect(selected ? 1.04 : 1.0)
                 Text(tab.title)
                     .font(.system(size: 10, weight: selected ? .semibold : .regular))
             }
@@ -715,35 +750,52 @@ struct FloatingNavBar: View {
             .frame(height: 52)
             .background {
                 if selected {
+                    // 选中态：浮起的液态玻璃胶囊（镜面填充 + 强调色晕染 + 高光描边），在页签间滑动
                     Capsule()
-                        .fill(Palette.accent.opacity(colorScheme == .dark ? 0.16 : 0.10))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 3)
+                        .fill(
+                            LinearGradient(
+                                colors: dark
+                                    ? [Color.white.opacity(0.22), Color.white.opacity(0.06)]
+                                    : [Color.white.opacity(0.88), Color.white.opacity(0.56)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(Capsule().fill(Palette.accent.opacity(dark ? 0.20 : 0.11)))
+                        .overlay(
+                            Capsule().fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(dark ? 0.20 : 0.50), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                            )
+                            .allowsHitTesting(false)
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(dark ? 0.52 : 0.98),
+                                        Color.white.opacity(dark ? 0.08 : 0.30)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.9
+                            )
+                        )
+                        .shadow(color: Color.black.opacity(tones.shadow * 0.55), radius: 5, y: 2)
+                        .shadow(color: Palette.accent.opacity(dark ? 0.26 : 0.18), radius: 10, y: 3)
+                        .matchedGeometryEffect(id: "liquidTabPill", in: selectionNamespace)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleButtonStyle(scale: 0.93))
         .accessibilityLabel(tab.title)
-    }
-
-    private var liveButton: some View {
-        Button {
-            Haptics.tap()
-            onLive()
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: "play.tv")
-                    .font(.system(size: 19, weight: .medium))
-                Text("直播")
-                    .font(.system(size: 10))
-            }
-            .foregroundColor(liveActive ? Palette.accent : Palette.secondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.93))
     }
 }
 

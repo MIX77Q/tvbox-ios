@@ -7,7 +7,6 @@ struct RecordsView: View {
     @EnvironmentObject private var settings: AppSettings
     var onOpenSettings: () -> Void = {}
     var onSelectTab: (AppTab) -> Void = { _ in }
-    var onLive: () -> Void = {}
     var onSearch: (String) -> Void = { _ in }
 
     @State private var path: [Route] = []
@@ -51,7 +50,7 @@ struct RecordsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .records, onSelect: onSelectTab, onLive: onLive)
+                FloatingNavBar(current: .records, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }

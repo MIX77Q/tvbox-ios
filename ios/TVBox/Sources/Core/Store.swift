@@ -417,3 +417,39 @@ final class AppStore: ObservableObject {
         }
     }
 }
+
+// MARK: - 首页当前站点（首页与搜索页共用）
+
+/// 首页当前站点解析：优先用户最近一次选定的站点，否则按引擎优先级挑选（采集 → XBPQ → JS → 首个可用）。
+enum HomeSiteResolver {
+    static func pick(from sites: [Site], savedKey: String?) -> Site? {
+        let playable = sites.filter { $0.isPlayable }
+        guard !playable.isEmpty else { return nil }
+        if let key = savedKey, let match = playable.first(where: { $0.key == key }) {
+            return match
+        }
+        return playable.first(where: { $0.kind == .cms })
+            ?? playable.first(where: { $0.kind == .xbpq })
+            ?? playable.first(where: { $0.kind == .js })
+            ?? playable.first
+    }
+}
+
+extension AppStore {
+    /// 首页当前站点（按「当前配置 + 已保存站点」解析），供首页顶栏与搜索页「当前站点」范围共用。
+    func resolvedHomeSite() -> Site? {
+        guard let entry = activeEntry, let config = config(entry.id) else { return nil }
+        let saved = UserDefaults.standard.string(forKey: homeSiteStorageKey(entry.id))
+        return HomeSiteResolver.pick(from: config.sites, savedKey: saved)
+    }
+
+    /// 记住首页当前站点，供搜索页「当前站点」与下次启动复用。
+    func rememberHomeSite(_ site: Site) {
+        guard let id = activeEntry?.id else { return }
+        UserDefaults.standard.set(site.key, forKey: homeSiteStorageKey(id))
+    }
+
+    private func homeSiteStorageKey(_ id: UUID) -> String {
+        "home.site.\(id.uuidString)"
+    }
+}

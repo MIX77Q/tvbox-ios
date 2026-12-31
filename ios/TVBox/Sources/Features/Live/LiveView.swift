@@ -24,7 +24,7 @@ struct LiveView: View {
                 PageBackground()
                 Group {
                     if lives.isEmpty {
-                        NoteView(icon: "tv", title: "当前配置没有直播源", message: "切换到其他配置源，或在设置里刷新配置后重试", actionTitle: onClose == nil ? nil : "返回", action: onClose)
+                        NoteView(icon: "tv", title: "当前配置没有直播源", message: "可在首页「全部站点」里切换配置源，或到「设置 → 配置源与检查」刷新配置后重试", actionTitle: onClose == nil ? nil : "返回", action: onClose)
                     } else {
                         VStack(spacing: 0) {
                             sourceBar

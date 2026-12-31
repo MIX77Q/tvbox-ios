@@ -4,16 +4,9 @@ enum SettingsRoute: Hashable {
     case sources
     case appearance
     case playback
-    case preference
     case data
     case diagnostics
-    case sourceCheck
     case about
-}
-
-private enum SettingsTarget: Hashable {
-    case route(SettingsRoute)
-    case action(String)
 }
 
 private struct SettingEntry: Identifiable {
@@ -22,7 +15,7 @@ private struct SettingEntry: Identifiable {
     let tint: Color
     let title: String
     let subtitle: String
-    let target: SettingsTarget
+    let route: SettingsRoute
 }
 
 private struct SettingsPage<Content: View>: View {
@@ -81,51 +74,21 @@ private struct InfoCard: View {
 // MARK: - 设置首页
 
 struct SettingsView: View {
-    @EnvironmentObject private var store: AppStore
-    @EnvironmentObject private var settings: AppSettings
-    var onOpenLive: () -> Void = {}
     var onSelectTab: (AppTab) -> Void = { _ in }
-    var onSearch: (String) -> Void = { _ in }
-
-    @State private var query = ""
-    @State private var cacheText = ""
-    @State private var alertState: AlertState?
 
     private var appVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.2"
     }
 
     private var entries: [SettingEntry] {
         [
-            SettingEntry(id: "sources", icon: "play.circle.fill", tint: .blue, title: "点播", subtitle: "配置源、站点列表与引擎覆盖", target: .route(.sources)),
-            SettingEntry(id: "live", icon: "play.tv.fill", tint: .green, title: "直播", subtitle: "直播源与频道", target: .action("live")),
-            SettingEntry(id: "appearance", icon: "paintpalette.fill", tint: .orange, title: "外观设置", subtitle: "外观模式、主题色、收藏列数", target: .route(.appearance)),
-            SettingEntry(id: "playback", icon: "puzzlepiece.fill", tint: .blue, title: "播放设置", subtitle: "默认解析线路与多内核选择", target: .route(.playback)),
-            SettingEntry(id: "preference", icon: "slider.horizontal.3", tint: .teal, title: "偏好设置", subtitle: "默认启动页", target: .route(.preference)),
-            SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", target: .route(.data)),
-            SettingEntry(id: "cache", icon: "trash.fill", tint: .gray, title: "清除缓存", subtitle: "清理图片与网络请求缓存", target: .action("cache")),
-            SettingEntry(id: "diagnostics", icon: "stethoscope", tint: .red, title: "诊断日志", subtitle: "解码器探测、播放与崩溃日志", target: .route(.diagnostics)),
-            SettingEntry(id: "sourceCheck", icon: "waveform.path.ecg", tint: .teal, title: "源检查", subtitle: "配置源 / 多仓子源连通性与解析诊断", target: .route(.sourceCheck)),
-            SettingEntry(id: "about", icon: "info.circle.fill", tint: .indigo, title: "关于", subtitle: "版本与说明", target: .route(.about)),
+            SettingEntry(id: "sources", icon: "play.circle.fill", tint: .blue, title: "配置源与检查", subtitle: "配置源管理、引擎覆盖与连通性检查", route: .sources),
+            SettingEntry(id: "appearance", icon: "paintpalette.fill", tint: .orange, title: "外观设置", subtitle: "外观模式、主题色、收藏列数", route: .appearance),
+            SettingEntry(id: "playback", icon: "puzzlepiece.fill", tint: .blue, title: "播放设置", subtitle: "默认解析线路与多内核选择", route: .playback),
+            SettingEntry(id: "data", icon: "internaldrive.fill", tint: .purple, title: "数据管理", subtitle: "观看历史、收藏、追剧与缓存", route: .data),
+            SettingEntry(id: "diagnostics", icon: "stethoscope", tint: .red, title: "诊断日志", subtitle: "解码器探测、播放与崩溃日志", route: .diagnostics),
+            SettingEntry(id: "about", icon: "info.circle.fill", tint: .indigo, title: "关于", subtitle: "版本与说明", route: .about),
         ]
-    }
-
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var mainEntries: [SettingEntry] {
-        Array(entries.prefix(5))
-    }
-
-    private var moreEntries: [SettingEntry] {
-        Array(entries.dropFirst(5))
-    }
-
-    private var filteredEntries: [SettingEntry] {
-        guard !trimmedQuery.isEmpty else { return [] }
-        let keyword = trimmedQuery.lowercased()
-        return entries.filter { $0.title.lowercased().contains(keyword) || $0.subtitle.lowercased().contains(keyword) }
     }
 
     var body: some View {
@@ -134,30 +97,16 @@ struct SettingsView: View {
                 PageBackground()
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("设置")
-                            .font(.system(size: 34, weight: .heavy, design: .rounded))
-                            .foregroundColor(Palette.text)
-                            .padding(.horizontal, 4)
-                            .padding(.top, 6)
-
-                        searchField
-
-                        if trimmedQuery.isEmpty {
-                            appCard
-                            rowsCard(mainEntries)
-                            rowsCard(moreEntries)
-                        } else if filteredEntries.isEmpty {
-                            NoteView(icon: "magnifyingglass", title: "没有匹配的设置项", message: "换个关键词试试")
-                        } else {
-                            rowsCard(filteredEntries)
-                        }
+                        appCard
+                        rowsCard(entries)
                         Color.clear.frame(height: 16)
                     }
                     .padding(.horizontal, 16)
+                    .padding(.top, 10)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .settings, onSelect: onSelectTab, onLive: onOpenLive)
+                FloatingNavBar(current: .settings, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -167,40 +116,12 @@ struct SettingsView: View {
                 case .sources: SourcesSettingsView()
                 case .appearance: AppearanceSettingsView()
                 case .playback: PlaybackSettingsView()
-                case .preference: PreferenceSettingsView()
                 case .data: DataSettingsView()
                 case .diagnostics: DiagnosticsSettingsView()
-                case .sourceCheck: SourceCheckSettingsView()
                 case .about: AboutSettingsView()
                 }
             }
-            .alert(item: $alertState) { item in
-                Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("好")))
-            }
-            .onAppear { refreshCacheText() }
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
-            TextField("搜索设置项", text: $query)
-                .foregroundColor(Palette.text)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(Palette.tertiary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 46)
-        .background(Capsule().fill(Palette.card))
-        .overlay(Capsule().strokeBorder(Palette.stroke.opacity(0.6), lineWidth: 0.8))
     }
 
     private var appCard: some View {
@@ -242,22 +163,11 @@ struct SettingsView: View {
         .cardStyle(radius: 20)
     }
 
-    @ViewBuilder
     private func rowView(_ entry: SettingEntry) -> some View {
-        switch entry.target {
-        case .route(let route):
-            NavigationLink(value: route) {
-                rowContent(entry)
-            }
-            .buttonStyle(.plain)
-        case .action(let name):
-            Button {
-                handleAction(name)
-            } label: {
-                rowContent(entry)
-            }
-            .buttonStyle(.plain)
+        NavigationLink(value: entry.route) {
+            rowContent(entry)
         }
+        .buttonStyle(.plain)
     }
 
     private func rowContent(_ entry: SettingEntry) -> some View {
@@ -277,11 +187,6 @@ struct SettingsView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if entry.id == "cache", !cacheText.isEmpty {
-                Text(cacheText)
-                    .font(.system(size: 13))
-                    .foregroundColor(Palette.secondary)
-            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Palette.tertiary)
@@ -290,32 +195,9 @@ struct SettingsView: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
     }
-
-    @MainActor
-    private func handleAction(_ name: String) {
-        if name == "live" {
-            onOpenLive()
-        } else if name == "cache" {
-            URLCache.shared.removeAllCachedResponses()
-            refreshCacheText()
-            alertState = AlertState(title: "已清除缓存", message: "已清理图片与网络请求缓存，配置源缓存、观看历史、收藏与追剧不受影响。")
-        }
-    }
-
-    @MainActor
-    private func refreshCacheText() {
-        let bytes = URLCache.shared.currentDiskUsage + URLCache.shared.currentMemoryUsage
-        cacheText = formatBytes(bytes)
-    }
-
-    private func formatBytes(_ bytes: Int) -> String {
-        if bytes >= 1024 * 1024 { return String(format: "%.1fMB", Double(bytes) / 1048576.0) }
-        if bytes >= 1024 { return String(format: "%.0fKB", Double(bytes) / 1024.0) }
-        return "\(bytes)B"
-    }
 }
 
-// MARK: - 点播 / 配置源管理
+// MARK: - 配置源与检查（配置源管理 + 引擎覆盖 + 源检查一体）
 
 private struct SourcesSettingsView: View {
     @EnvironmentObject private var store: AppStore
@@ -333,7 +215,7 @@ private struct SourcesSettingsView: View {
     }()
 
     var body: some View {
-        SettingsPage("点播") {
+        SettingsPage("配置源与检查") {
             GroupLabel(text: "配置源")
             VStack(spacing: 0) {
                 ForEach(Array(store.entries.enumerated()), id: \.element.id) { entry in
@@ -372,6 +254,10 @@ private struct SourcesSettingsView: View {
                     coverageCard(entry: entry, config: config)
                 }
             }
+
+            GroupLabel(text: "源检查")
+                .padding(.top, 6)
+            SourceCheckPanel()
         }
         .sheet(isPresented: $showAdd) { addSheet }
         .alert(item: $alertState) { item in
@@ -881,44 +767,6 @@ private struct PlaybackSettingsView: View {
     }
 }
 
-// MARK: - 偏好设置
-
-private struct PreferenceSettingsView: View {
-    @EnvironmentObject private var settings: AppSettings
-
-    var body: some View {
-        SettingsPage("偏好设置") {
-            GroupLabel(text: "默认启动页")
-            VStack(spacing: 0) {
-                ForEach(Array(AppSettings.StartTab.allCases.enumerated()), id: \.element.id) { entry in
-                    Button {
-                        settings.startTab = entry.element
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: settings.startTab == entry.element ? "largecircle.fill.circle" : "circle")
-                                .foregroundColor(settings.startTab == entry.element ? Palette.accent : Palette.tertiary)
-                            Text(entry.element.label)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(Palette.text)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 13)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    if entry.offset < AppSettings.StartTab.allCases.count - 1 {
-                        Divider().padding(.leading, 44)
-                    }
-                }
-            }
-            .cardStyle(radius: 20)
-
-            InfoCard(text: "「默认启动页」决定每次打开 App 时先进入哪个页面：首页、记录或设置。追剧已并入「记录 → 追剧」分段。")
-        }
-    }
-}
-
 // MARK: - 数据管理
 
 private struct DataSettingsView: View {
@@ -959,6 +807,7 @@ private struct DataSettingsView: View {
                 Divider().padding(.leading, 56)
                 dataRow(icon: "trash", tint: .gray, title: "清除缓存", trailing: cacheText) {
                     URLCache.shared.removeAllCachedResponses()
+                    ImageCache.shared.removeAll()
                     refreshCache()
                     alertState = AlertState(title: "已清除缓存", message: "已清理图片与网络请求缓存，配置源缓存与观看数据不受影响。")
                 }
@@ -1017,9 +866,10 @@ private struct DataSettingsView: View {
     }
 }
 
-// MARK: - 源检查
+// MARK: - 源检查（内嵌在「配置源与检查」页）
 
-private struct SourceCheckSettingsView: View {
+/// 源检查面板：作为「配置源与检查」页的一部分展示，不再单独占设置项。
+private struct SourceCheckPanel: View {
     @EnvironmentObject private var store: AppStore
 
     @State private var results: [SourceCheckResult] = []
@@ -1031,7 +881,7 @@ private struct SourceCheckSettingsView: View {
     private var failCount: Int { results.filter { $0.status == .fail }.count }
 
     var body: some View {
-        SettingsPage("源检查") {
+        VStack(alignment: .leading, spacing: 12) {
             summaryCard
             GroupLabel(text: "检查明细（\(results.count)）")
             if results.isEmpty {
