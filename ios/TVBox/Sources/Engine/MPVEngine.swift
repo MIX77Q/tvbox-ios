@@ -442,6 +442,7 @@ final class MPVPlayerController: UIViewController {
             if cvStatus == kCVReturnSuccess, let cache {
                 textureCache = cache
             }
+            Diag.log("mpv: texture cache status=\(cvStatus) ok=\(textureCache != nil)")
             _ = allocateSlotsOnQueue(width: desiredWidth, height: desiredHeight)
             createdSlots = slots.count
             let api = UnsafeMutableRawPointer(mutating: (MPV_RENDER_API_TYPE_OPENGL as NSString).utf8String)
@@ -491,8 +492,12 @@ final class MPVPlayerController: UIViewController {
 
     private func allocateSlotsOnQueue(width: Int, height: Int) -> Bool {
         guard width >= 64, height >= 64 else { return false }
+        activateGLContext()
         releaseSlotsOnQueue()
-        guard let cache = textureCache else { return false }
+        guard let cache = textureCache else {
+            Diag.log("mpv: fbo alloc failed: textureCache=nil")
+            return false
+        }
         let attrs: [CFString: Any] = [
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferOpenGLESCompatibilityKey: true,
@@ -505,6 +510,7 @@ final class MPVPlayerController: UIViewController {
                 kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBufferOut
             )
             guard pbStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+                Diag.log("mpv: fbo alloc failed: CVPixelBufferCreate status=\(pbStatus)")
                 discardSlots(created)
                 return false
             }
@@ -517,6 +523,7 @@ final class MPVPlayerController: UIViewController {
                 0, &cvTextureOut
             )
             guard texStatus == kCVReturnSuccess, let cvTexture = cvTextureOut else {
+                Diag.log("mpv: fbo alloc failed: CreateTextureFromImage status=\(texStatus)")
                 discardSlots(created)
                 return false
             }
@@ -528,6 +535,7 @@ final class MPVPlayerController: UIViewController {
             let fbStatus = glCheckFramebufferStatus(GLenum(GL_FRAMEBUFFER))
             glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
             guard fbStatus == GLenum(GL_FRAMEBUFFER_COMPLETE) else {
+                Diag.log("mpv: fbo alloc failed: framebuffer status=0x\(String(fbStatus, radix: 16)) tex=\(textureName) fbo=\(fbo)")
                 var failedFBO = fbo
                 glDeleteFramebuffers(1, &failedFBO)
                 discardSlots(created)
@@ -552,6 +560,7 @@ final class MPVPlayerController: UIViewController {
     }
 
     private func releaseSlotsOnQueue() {
+        activateGLContext()
         discardSlots(slots)
         slots.removeAll()
         slotWidth = 0
@@ -578,6 +587,7 @@ final class MPVPlayerController: UIViewController {
             guard self.desiredWidth != width || self.desiredHeight != height else { return }
             self.desiredWidth = width
             self.desiredHeight = height
+            Diag.log("mpv: fbo desired \(width)x\(height)")
             self.reallocateSlotsIfNeededOnQueue()
         }
     }
