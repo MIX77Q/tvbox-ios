@@ -2,7 +2,27 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.4 / VBoxTV**，[run 52959420676](https://github.com/MIX77Q/tvbox-ios/actions/runs/52959420676) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.4 build 18，36,078,161 bytes，4K 10-bit/HDR 半浮点 RGBA16F 离屏 FBO 修复 4K 闪退 + 底部液态玻璃导航滚动收起小胶囊（X 风格），显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.4-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.4/`（历史版本报告：v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.5 / VBoxTV**，[run 52987167852](https://github.com/MIX77Q/tvbox-ios/actions/runs/52987167852) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.5 build 19，36,076,718 bytes，libmpv 去 OpenGL ES 化：软件渲染写入 CVPixelBuffer + Metal 显示 + 立体声输出 + 更严缓存上限；整体液态玻璃 UI 与透镜底部导航，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.5-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.5/`（历史版本报告：v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.5：libmpv 去 OpenGL ES 化（软件渲染 + Metal）· 整体液态玻璃 UI
+
+### 1. 4K 视频闪退：彻底移除 OpenGL ES
+
+- 判断：网盘 HTTP Range 流不参与解码；连续几版都集中在 4K / 10-bit HEVC / DDP5.1 线路被系统直接终止（无 `crash-*.txt`），最不可控的一环是已弃用的 OpenGL ES 上下文 / IOSurface 纹理 / 半浮点 FBO 在真机新系统上的渲染链路。
+- 渲染改为 libmpv 软件渲染 API（`MPV_RENDER_API_TYPE_SW`，格式 `bgr0`）：专用串行渲染队列在 3 块轮转的 `CVPixelBuffer`（32BGRA、IOSurface、Metal 兼容）上直接出帧，主线程用 Metal 零拷贝贴到 `CAMetalLayer`；宽高比仍按 `dwidth/dheight` 等比适配并在 Metal 居中留黑边。
+- 删除全部 GL 代码：`EAGLContext`、`CVOpenGLESTextureCache`、GL 纹理 / FBO、`glReadPixels`、`glFinish`、`import OpenGLES` 全部移除；不再有 ES2 / ES3、dumb mode、半浮点 FBO 兼容问题。
+- 音频：`ao=audiounit` + `audio-channels=stereo`，统一立体声，规避 DDP5.1 / Atmos 多声道在 iOS AudioUnit 上的潜在异常。
+- 内存：`cache-secs=6`、`demuxer-readahead-secs=3`、`demuxer-max-bytes=32MB`、`hwdec-extra-frames=2`。
+- 线程 / 生命周期：`mpv_render_*` 只在 `renderQueue` 调用，更新回调只做合并调度；切后台停止渲染，回前台恢复；销毁顺序 主线程 → 渲染队列释放 render context → 事件队列 `mpv_terminate_destroy`。
+- 自愈降级含义更新：0 = 硬解 copy + 软件渲染 / Metal；1 = 仅软解；2 = 停用 libmpv；保留「设置 → 播放设置 → libmpv 兼容状态」重置。
+- 权衡：软件渲染为单线程 CPU 缩放 / 色彩转换，功耗与 CPU 占用高于 GPU 路径，4K HDR 色调映射为保守近似；稳定性优先。
+
+### 2. 液态玻璃 UI
+
+- 新增 `LiquidGlassSurface`：材质模糊 + 渐变着色 + 顶部镜面高光带 + 四段式对角折射描边 + 黑色落影 + 主题色柔光；卡片（`cardStyle`）与胶囊（`glassCapsule`）统一使用。
+- 底部导航 `FloatingNavBar`：玻璃外壳加内圈折射高光；选中页签为强调色透光「透镜」胶囊（材质 + 强调色 + 镜面反光 + 白/强调色/白描边 + 双层阴影），滑动切换，切换 / 长按触发镜面扫光；保留长按 0.28s 震动 + 胶囊先行滑动 + 图标放大 1.24× + 松手切换；下滑收起为 58×56 小胶囊、上滑 / 回顶 / 点击展开。
+- `SegmentedPill` 改为玻璃胶囊 + 渐变玻璃选中片；全 App 搜索框、筛选 Chip、输入框、圆形按钮等由纯色卡片统一改为 `LiquidGlassSurface`。
+- 背景 `AppBackdrop` 渐变与蓝 / 紫 / 青 / 粉四个光斑提高饱和度，底色与卡片不透明度下调，玻璃更通透。
 
 ## v2.0.4：4K 10-bit/HDR 半浮点 16F FBO · 底部悬浮导航滚动收起
 

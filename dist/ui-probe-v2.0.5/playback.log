@@ -1,0 +1,79 @@
+[12-31 15:21:14] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:22:02] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:22:05] selftest: probe=- logicFailed=0 python=true
+[12-31 15:22:40] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:23:01] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:23:02] stage: probe
+[12-31 15:23:02] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 15:23:03] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 15:23:03] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 15:23:03] engine: avplayer reason=avplayer 4k=false mem=34MB
+[12-31 15:23:03] stage: starting
+[12-31 15:23:03] stage: ready
+[12-31 15:23:03] item ready dur=6.0 mem=38MB
+[12-31 15:23:32] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:23:32] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=38MB ts=12-31 15:23:03
+[12-31 15:23:33] stage: probe
+[12-31 15:23:33] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 15:23:34] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 15:23:34] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 15:23:34] engine: avplayer reason=avplayer 4k=false mem=37MB
+[12-31 15:23:34] stage: starting
+[12-31 15:23:34] stage: ready
+[12-31 15:23:34] item ready dur=6.0 mem=38MB
+[12-31 15:24:01] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:24:01] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=38MB ts=12-31 15:23:34
+[12-31 15:24:02] stage: probe
+[12-31 15:24:02] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpv
+[12-31 15:24:02] engine: forced mpv safety=0
+[12-31 15:24:02] stage: mpv-start
+[12-31 15:24:02] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 kind=mpv hwdec=no safety=0 reason=forced-mpv startAt=- headers= fallback=false mem=19MB
+[12-31 15:24:05] mpv: metal ready pipeline=true cache=true
+[12-31 15:24:05] mpv: init decode=hardware hwdec=no safety=0 renderer=sw
+[12-31 15:24:05] mpv: render context ok renderer=sw target=1280x720 mem=20MB
+[12-31 15:24:05] mpv: sw target allocated 1280x720 slots=3 mem=20MB
+[12-31 15:24:05] stage: mpv-first-frame
+[12-31 15:24:05] mpv: first frame target=1280x720 drawable=1280x720 renderer=sw-metal slots=3 mem=21MB
+[12-31 15:24:06] mpv: target desired 1206x2622
+[12-31 15:24:06] mpv: sw target allocated 1206x2622 slots=3 mem=21MB
+[12-31 15:24:06] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 172 kbps) [default]
+[12-31 15:24:06] stage: mpv-loaded
+[12-31 15:24:06] mpv: video display 640x360 -> target 1206x678
+[12-31 15:24:06] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 pix=? primaries=? mem=23MB
+[12-31 15:24:06] mpv: sw target allocated 1206x678 slots=3 mem=24MB
+[12-31 15:24:06] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-31 15:24:06] mpv: file loaded kind=mpv dur=6.0 mem=37MB
+[12-31 15:24:07] mpv: pos=1s mem=49MB
+[12-31 15:24:11] mpv: pos=5s mem=60MB
+[12-31 15:25:11] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:25:11] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-loaded mem=43MB ts=12-31 15:24:06
+[12-31 15:25:12] stage: probe
+[12-31 15:25:12] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpvSoft
+[12-31 15:25:12] engine: forced mpvSoft safety=0
+[12-31 15:25:12] stage: mpv-start
+[12-31 15:25:12] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/E8B1B6FB-44F4-470E-9A12-825A1DE81888/TVBox.app/probe.mp4 kind=mpvSoft hwdec=no safety=0 reason=forced-mpvSoft startAt=- headers= fallback=false mem=19MB
+[12-31 15:25:12] mpv: metal ready pipeline=true cache=true
+[12-31 15:25:12] mpv: init decode=software hwdec=no safety=0 renderer=sw
+[12-31 15:25:12] mpv: render context ok renderer=sw target=1280x720 mem=20MB
+[12-31 15:25:12] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 172 kbps) [default]
+[12-31 15:25:12] mpv: sw target allocated 1280x720 slots=3 mem=21MB
+[12-31 15:25:12] stage: mpv-loaded
+[12-31 15:25:12] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 pix=? primaries=? mem=24MB
+[12-31 15:25:12] stage: mpv-first-frame
+[12-31 15:25:12] mpv: first frame target=1280x720 drawable=1280x720 renderer=sw-metal slots=3 mem=27MB
+[12-31 15:25:12] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-31 15:25:12] mpv: target desired 1206x2622
+[12-31 15:25:12] mpv: sw target allocated 1206x2622 slots=3 mem=29MB
+[12-31 15:25:12] mpv: video display 640x360 -> target 1206x678
+[12-31 15:25:12] mpv: sw target allocated 1206x678 slots=3 mem=29MB
+[12-31 15:25:12] mpv: file loaded kind=mpvSoft dur=6.0 mem=37MB
+[12-31 15:25:13] mpv: pos=1s mem=50MB
+[12-31 15:25:17] mpv: pos=5s mem=59MB
+[12-31 15:26:19] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:26:19] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-first-frame mem=48MB ts=12-31 15:25:13
+[12-31 15:26:39] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:26:59] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:27:17] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:27:49] ===== launch v2.0.5(19) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 15:27:51] orientation: request mask=8 allowedLandscape=true from=1
+[12-31 15:27:54] orientation: request mask=2 allowedLandscape=false from=3
