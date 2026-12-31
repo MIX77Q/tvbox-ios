@@ -2,7 +2,31 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.3 / VBoxTV**，[run 52907765774](https://github.com/MIX77Q/tvbox-ios/actions/runs/52907765774) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.3 build 17，36,060,158 bytes，libmpv 离屏 FBO + IOSurface + Metal 渲染重构修复真机闪退 + iOS 液态玻璃底部导航（长按胶囊滑动/放大/震动）+ 直播回到顶栏圆形玻璃按钮，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.3-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.3/`（历史版本报告：v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.4 / VBoxTV**，[run 52959420676](https://github.com/MIX77Q/tvbox-ios/actions/runs/52959420676) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.4 build 18，36,078,161 bytes，4K 10-bit/HDR 半浮点 RGBA16F 离屏 FBO 修复 4K 闪退 + 底部液态玻璃导航滚动收起小胶囊（X 风格），显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.4-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.4/`（历史版本报告：v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.4：4K 10-bit/HDR 半浮点 16F FBO · 底部悬浮导航滚动收起
+
+### 1. 4K 闪退修复：RGBA16F 离屏 FBO（疑似 dumb mode）
+
+- 分析：网盘直链只是 HTTP Range 流，本身不参与解码；4K 网盘 MKV 多为 10-bit HEVC / HDR，而 v2.0.3 的离屏 FBO 是 8-bit，会触发 libmpv「High bit depth FBOs unsupported. Enabling dumb mode.」（v2.0.0 真机日志出现过），CPU 转换 4K 帧极易被系统终止。
+- ES3 下离屏 FBO 改用半浮点：零拷贝 `CVPixelBuffer` 64RGBAHalf + `CVOpenGLESTextureCache`（internalFormat `GL_RGBA16F` / type `GL_HALF_FLOAT`）+ `mpv_opengl_fbo.internal_format=GL_RGBA16F`；回读路径同样 16F；Metal 按像素格式选 `.rgba16Float` / `.bgra8Unorm`；任一 16F 步骤失败自动退回 32BGRA。
+- 新增 `tone-mapping=bt.2390`、`hdr-compute-peak=no`、`target-trc=srgb`；日志新增 `pix=` / `primaries=` 与 `mode=…-f16` / `-bgra`。
+
+### 2. 底部悬浮导航滚动收起（X 液态玻璃风格）
+
+- 向下滚动：收起为仅含当前页签图标的小玻璃胶囊；向上滚回 / 回到顶部 / 点击小胶囊：弹簧展开为完整三页签。
+- iOS 18+ 用 `onScrollGeometryChange`（`.tracksNavCollapse($navCollapsed)`）接入首页、记录（历史/收藏/追剧）、设置；iOS 16–17 降级为不收起。
+
+### 3. CI 实测结果（v2.0.4，run 52959420676，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 纯逻辑断言 | **142 条全部 PASS**；`all assertions passed: 142` |
+| libmpv 探针 | `fbo allocated 1280x720 slots=3 mode=readback-f16` → `first frame fbo=1280x720 renderer=metal` → `video display 640x360 -> fbo 1206x678` → `fbo allocated 1206x678 mode=readback-f16` → `pos=1s/5s mem=70/116MB` |
+| UI 探针 | 11 页全部 `ALIVE`，截图 11/11 attempt 1 通过，0 崩溃报告 |
+| 设备包 | `2.0.4(18)`，36,078,161 bytes；97 framework；未签名 |
+
+报告与截图：`dist/v2.0.4-自检报告.md`、`dist/ui-probe-v2.0.4/`。
 
 ## v2.0.3：libmpv 渲染架构重写（离屏 FBO + IOSurface + Metal）· 液态玻璃底部导航长按 · 直播回到顶栏圆钮
 

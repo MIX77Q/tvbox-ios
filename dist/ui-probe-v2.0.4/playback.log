@@ -1,0 +1,93 @@
+[12-31 12:11:08] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:11:45] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:11:52] selftest: probe=- logicFailed=0 python=true
+[12-31 12:12:35] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:12:53] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:12:56] stage: probe
+[12-31 12:12:56] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 12:12:56] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 12:12:56] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 12:12:57] engine: avplayer reason=avplayer 4k=false mem=34MB
+[12-31 12:12:57] stage: starting
+[12-31 12:12:57] stage: ready
+[12-31 12:12:57] item ready dur=6.0 mem=38MB
+[12-31 12:13:25] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:13:25] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=38MB ts=12-31 12:12:57
+[12-31 12:13:27] stage: probe
+[12-31 12:13:27] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 12:13:27] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 12:13:27] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 12:13:27] engine: avplayer reason=avplayer 4k=false mem=36MB
+[12-31 12:13:27] stage: starting
+[12-31 12:13:27] stage: ready
+[12-31 12:13:27] item ready dur=6.0 mem=40MB
+[12-31 12:13:53] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:13:53] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=40MB ts=12-31 12:13:27
+[12-31 12:13:54] stage: probe
+[12-31 12:13:54] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpv
+[12-31 12:13:54] engine: forced mpv safety=0
+[12-31 12:13:54] stage: mpv-start
+[12-31 12:13:54] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 kind=mpv hwdec=no safety=0 reason=forced-mpv startAt=- headers= fallback=false mem=19MB
+[12-31 12:13:59] mpv: metal ready pipeline=true cache=true
+[12-31 12:13:59] mpv: gl context=es3
+[12-31 12:13:59] mpv: init decode=hardware hwdec=no safety=0
+[12-31 12:13:59] mpv: texture cache status=0 ok=true
+[12-31 12:13:59] mpv: zero-copy fbo failed: CreateTextureFromImage status=-6683 halfFloat=true
+[12-31 12:13:59] mpv: zero-copy 16F fbo unavailable, fallback to bgra8
+[12-31 12:13:59] mpv: zero-copy fbo failed: CreateTextureFromImage status=-6683 halfFloat=false
+[12-31 12:13:59] mpv: iosurface fbo unavailable, fallback to readback
+[12-31 12:13:59] mpv: fbo allocated 1280x720 slots=3 mode=readback-f16 mem=20MB
+[12-31 12:13:59] mpv: render context ok fbo=offscreen bgra8 slots=3
+[12-31 12:13:59] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-31 12:13:59] stage: mpv-first-frame
+[12-31 12:13:59] mpv: first frame fbo=1280x720 drawable=1280x720 renderer=metal slots=3 mem=38MB
+[12-31 12:13:59] mpv: fbo desired 1206x2622
+[12-31 12:13:59] mpv: fbo allocated 1206x2622 slots=3 mode=readback-f16 mem=37MB
+[12-31 12:14:00] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 172 kbps) [default]
+[12-31 12:14:00] stage: mpv-loaded
+[12-31 12:14:00] mpv: video display 640x360 -> fbo 1206x678
+[12-31 12:14:00] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 pix=? primaries=? mem=42MB
+[12-31 12:14:00] mpv: fbo allocated 1206x678 slots=3 mode=readback-f16 mem=43MB
+[12-31 12:14:00] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-31 12:14:01] mpv: file loaded kind=mpv dur=6.0 mem=73MB
+[12-31 12:14:02] mpv: pos=1s mem=70MB
+[12-31 12:14:06] mpv: pos=5s mem=116MB
+[12-31 12:14:35] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:14:35] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-loaded mem=76MB ts=12-31 12:14:01
+[12-31 12:14:36] stage: probe
+[12-31 12:14:36] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpvSoft
+[12-31 12:14:36] engine: forced mpvSoft safety=0
+[12-31 12:14:36] stage: mpv-start
+[12-31 12:14:36] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/89F820D9-5520-476A-B49E-89EE1950A2E1/TVBox.app/probe.mp4 kind=mpvSoft hwdec=no safety=0 reason=forced-mpvSoft startAt=- headers= fallback=false mem=19MB
+[12-31 12:14:36] mpv: metal ready pipeline=true cache=true
+[12-31 12:14:36] mpv: gl context=es3
+[12-31 12:14:36] mpv: init decode=software hwdec=no safety=0
+[12-31 12:14:36] mpv: texture cache status=0 ok=true
+[12-31 12:14:36] mpv: zero-copy fbo failed: CreateTextureFromImage status=-6683 halfFloat=true
+[12-31 12:14:36] mpv: zero-copy 16F fbo unavailable, fallback to bgra8
+[12-31 12:14:36] mpv: zero-copy fbo failed: CreateTextureFromImage status=-6683 halfFloat=false
+[12-31 12:14:36] mpv: iosurface fbo unavailable, fallback to readback
+[12-31 12:14:36] mpv: fbo allocated 1280x720 slots=3 mode=readback-f16 mem=20MB
+[12-31 12:14:36] mpv: render context ok fbo=offscreen bgra8 slots=3
+[12-31 12:14:36] mpv: [libmpv_render] Suspected software renderer or indirect context.
+[12-31 12:14:36] stage: mpv-first-frame
+[12-31 12:14:36] mpv: first frame fbo=1280x720 drawable=1280x720 renderer=metal slots=3 mem=36MB
+[12-31 12:14:36] mpv: fbo desired 1206x2622
+[12-31 12:14:37] mpv: fbo allocated 1206x2622 slots=3 mode=readback-f16 mem=36MB
+[12-31 12:14:37] mpv: [cplayer] ● Video  --vid=1  (h264 640x360 24 fps 172 kbps) [default]
+[12-31 12:14:37] mpv: video display 640x360 -> fbo 1206x678
+[12-31 12:14:37] stage: mpv-loaded
+[12-31 12:14:37] mpv: stream opened dur=6.0 hwdec-current=? video=H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 pix=? primaries=? mem=41MB
+[12-31 12:14:37] mpv: fbo allocated 1206x678 slots=3 mode=readback-f16 mem=41MB
+[12-31 12:14:37] mpv: [cplayer] VO: [libmpv] 640x360 yuv420p
+[12-31 12:14:37] mpv: file loaded kind=mpvSoft dur=6.0 mem=84MB
+[12-31 12:14:38] mpv: pos=1s mem=106MB
+[12-31 12:14:42] mpv: pos=5s mem=147MB
+[12-31 12:15:08] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:15:08] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-loaded mem=85MB ts=12-31 12:14:37
+[12-31 12:15:26] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:15:46] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:16:05] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:16:21] ===== launch v2.0.4(18) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 12:16:23] orientation: request mask=8 allowedLandscape=true from=1
+[12-31 12:16:26] orientation: request mask=2 allowedLandscape=false from=3
