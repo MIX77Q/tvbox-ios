@@ -36,25 +36,20 @@ jobs:
           tar -xzf "$RUNNER_TEMP/pyios.tar.gz" -C ios/Vendor Python.xcframework
           ls ios/Vendor/Python.xcframework
 
+      - name: Fetch libmpv xcframeworks (media-kit v0.6.0 / libmpv 0.36)
+        run: |
+          mkdir -p ios/Frameworks
+          curl -fL --retry 3 -o "$RUNNER_TEMP/mpv-xcframeworks.tar.gz" \
+            "https://github.com/media-kit/libmpv-darwin-build/releases/download/v0.6.0/libmpv-xcframeworks_v0.6.0_ios-universal-video-default.tar.gz"
+          echo "a95bc18508af26136b8a408341c05b5585d644ec013f00ac07db09d2e28d36ae  $RUNNER_TEMP/mpv-xcframeworks.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/mpv-xcframeworks.tar.gz" -C "$RUNNER_TEMP"
+          cp -R "$RUNNER_TEMP"/libmpv-xcframeworks_v0.6.0_ios-universal-video-default/*.xcframework ios/Frameworks/
+          ls ios/Frameworks
+          test -d ios/Frameworks/Mpv.xcframework/ios-arm64/Mpv.framework
+          test -d ios/Frameworks/Mpv.xcframework/ios-arm64_x86_64-simulator/Mpv.framework
+
       - name: Generate Xcode project
         run: xcodegen generate --spec ios/project.yml --project ios
-
-      - name: Cache Swift packages (MPVKit / libmpv)
-        uses: actions/cache@v4
-        with:
-          path: |
-            build-spm
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
-          restore-keys: |
-            spm-${{ runner.os }}-
-
-      - name: Resolve Swift packages
-        run: |
-          xcodebuild -resolvePackageDependencies \
-            -project ios/TVBox.xcodeproj \
-            -scheme TVBox \
-            -clonedSourcePackagesDirPath build-spm
 
       - name: Compile check (iOS Simulator)
         run: |
@@ -65,7 +60,6 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
             -derivedDataPath build-sim \
-            -clonedSourcePackagesDirPath build-spm \
             CODE_SIGNING_ALLOWED=NO \
             build
 
@@ -313,7 +307,6 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -derivedDataPath build-device \
-            -clonedSourcePackagesDirPath build-spm \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \

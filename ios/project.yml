@@ -1,8 +1,4 @@
 name: TVBox
-packages:
-  MPVKit:
-    url: https://github.com/mpvkit/MPVKit
-    from: "1.1.1"
 
 options:
   bundleIdPrefix: com.example
@@ -16,10 +12,12 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-    MARKETING_VERSION: "2.0.5"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "3.0.0"
+    CURRENT_PROJECT_VERSION: "20"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEAD_CODE_STRIPPING: YES
+    CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
+    CLANG_ENABLE_OBJC_ARC: YES
 
 targets:
   TVBox:
@@ -36,9 +34,44 @@ targets:
       # 由 scripts/fetch_python_xcframework.sh（CI 中为 workflow 步骤）下载后生成工程
       - framework: Vendor/Python.xcframework
         embed: true
-      # libmpv 回退引擎（MPVKit 1.1.1：mpv 0.42 + FFmpeg 9.1 静态 xcframework，LGPL）
-      - package: MPVKit
-        product: MPVKit
+      # libmpv 0.36（media-kit/libmpv-darwin-build v0.6.0，与 MarcoMovie 相同的 18 个 xcframework）
+      # 由 .github/workflows/build-ipa.yml 的 "Fetch libmpv xcframeworks" 步骤下载校验后解压到 ios/Frameworks/
+      - framework: Frameworks/Mpv.xcframework
+        embed: true
+      - framework: Frameworks/Ass.xcframework
+        embed: true
+      - framework: Frameworks/Avcodec.xcframework
+        embed: true
+      - framework: Frameworks/Avfilter.xcframework
+        embed: true
+      - framework: Frameworks/Avformat.xcframework
+        embed: true
+      - framework: Frameworks/Avutil.xcframework
+        embed: true
+      - framework: Frameworks/Dav1d.xcframework
+        embed: true
+      - framework: Frameworks/Freetype.xcframework
+        embed: true
+      - framework: Frameworks/Fribidi.xcframework
+        embed: true
+      - framework: Frameworks/Harfbuzz.xcframework
+        embed: true
+      - framework: Frameworks/Mbedcrypto.xcframework
+        embed: true
+      - framework: Frameworks/Mbedtls.xcframework
+        embed: true
+      - framework: Frameworks/Mbedx509.xcframework
+        embed: true
+      - framework: Frameworks/Png16.xcframework
+        embed: true
+      - framework: Frameworks/Swresample.xcframework
+        embed: true
+      - framework: Frameworks/Swscale.xcframework
+        embed: true
+      - framework: Frameworks/Uchardet.xcframework
+        embed: true
+      - framework: Frameworks/Xml2.xcframework
+        embed: true
     settings:
       base:
         PRODUCT_NAME: TVBox
@@ -51,6 +84,28 @@ targets:
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: TVBox/Sources/TVBox-Bridging-Header.h
+        GCC_PREPROCESSOR_DEFINITIONS:
+          - "$(inherited)"
+          - "MARCO_HAS_MPV=1"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/TVBox/Sources/Engine/Native"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lc++"
+          - "-lz"
+          - "-lbz2"
+          - "-liconv"
+          - "-weak_framework"
+          - "OpenGLES"
+          - "-framework"
+          - "Metal"
+          - "-framework"
+          - "QuartzCore"
+          - "-framework"
+          - "AudioToolbox"
+          - "-framework"
+          - "VideoToolbox"
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"

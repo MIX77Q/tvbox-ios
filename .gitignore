@@ -35,3 +35,6 @@ research/avbox_ref/repo/
 simreport/
 simreport2/
 
+
+# libmpv 0.36 xcframeworks（media-kit v0.6.0，由 CI / 本地脚本下载到 ios/Frameworks）
+ios/Frameworks/

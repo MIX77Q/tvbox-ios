@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import CoreVideo
 import AVKit
-import Libmpv
 
 // MARK: - 引擎种类与决策（纯逻辑，可单测）
 
@@ -51,7 +50,7 @@ enum EnginePreference: String, CaseIterable, Identifiable {
         switch self {
         case .auto: return "AVPlayer 优先（保留画中画 / AirPlay 2）；不支持的封装与编码自动切到 libmpv 硬解，硬解异常再降级 libmpv 软解。"
         case .avplayer: return "只用系统原生 AVPlayer，不自动回退；不支持的格式会直接提示。"
-        case .mpv: return "libmpv + VideoToolbox 硬解（copy 模式，兼容性优先），适合 MKV / AV1 / Dolby Vision 等；画中画与 AirPlay 2 不可用。"
+        case .mpv: return "libmpv + VideoToolbox 零拷贝硬解（MarcoMovie 同款 GLES3 FBO + Metal 管线），适合 MKV / AV1 / Dolby Vision 等；画中画与 AirPlay 2 不可用。"
         case .mpvSoft: return "libmpv 纯软件解码，兼容性最好，适合硬解花屏 / 黑屏 / 无声；功耗略高。"
         }
     }
@@ -78,13 +77,13 @@ enum EnginePreference: String, CaseIterable, Identifiable {
 
 /// libmpv 解码参数（纯函数，自检可断言）
 enum MPVDecodeConfig {
-    /// 真机硬解使用 `videotoolbox-copy`（仍是 VideoToolbox 硬件解码，只把解码帧拷回内存再由 mpv 软件渲染写入像素缓冲）：
-    /// 零拷贝 `videotoolbox` 走 mpv 的 hwdec_ios_gl 互操作（CVOpenGLESTextureCache），
-    /// 在真机新系统上会在起播阶段卡死 / 被系统强杀，因此不再使用。
+    /// 真机硬解使用 `videotoolbox` 零拷贝互操作：MarcoMovie 的桥接层（libmpv 0.36 + OpenGL ES 3 上下文 +
+    /// RGBA16F / 32BGRA 离屏 FBO + Metal 显示）在真机上长期验证过的路径，mpv 可直接把 VideoToolbox 解码帧
+    /// 通过 IOSurface / GL 纹理零拷贝渲染，不再进入 dumb mode。
     /// 模拟器没有 VideoToolbox，恒为 `no`。
     static func hwdecValue(hardware: Bool, simulator: Bool) -> String {
         if simulator { return "no" }
-        return hardware ? "videotoolbox-copy" : "no"
+        return hardware ? "videotoolbox" : "no"
     }
 
     static func currentHwdec(hardware: Bool) -> String {
@@ -233,30 +232,17 @@ enum MPVProbe {
     }
 }
 
-// MARK: - libmpv 播放控制器（软件渲染到 CVPixelBuffer + Metal 显示）
+// MARK: - libmpv 播放控制器（MarcoMovie 原生桥接：GLES3 离屏 16F FBO + IOSurface 环形缓冲 + Metal 显示）
 
-/// 离屏渲染槽位：一块 Metal 兼容的 CVPixelBuffer（32BGRA，IOSurface 支撑）。
-/// mpv 用软件渲染 API（MPV_RENDER_API_TYPE_SW）把当前帧（已缩放 + 色彩转换）直接写入像素缓冲，
-/// 主线程再零拷贝贴到 CAMetalLayer；整条链路不再使用 OpenGL ES。
-private final class MPVRenderSlot {
-    static let slotCount = 3
-    let pixelBuffer: CVPixelBuffer
-    var inUse = false
-
-    init(pixelBuffer: CVPixelBuffer) {
-        self.pixelBuffer = pixelBuffer
-    }
-}
-
-/// 基于 libmpv 的播放控制器：
-/// - 解码：VideoToolbox（`videotoolbox-copy`）或纯软解；
-/// - 渲染：libmpv 软件渲染 API（`MPV_RENDER_API_TYPE_SW`）在专用串行 `renderQueue` 上把画面缩放并写入
-///   3 个轮转的 CVPixelBuffer（IOSurface），主线程用 Metal 贴到 CAMetalLayer（`MPVMetalVideoView`）。
-///   不使用 OpenGL ES：真机新系统上 OpenGL ES 渲染上下文 / IOSurface 互操作不稳定，进程会被系统直接终止；
-///   软件渲染没有 GL 线程 / 上下文 / 半浮点 FBO 问题，10-bit / HDR 源也不会进入 dumb mode。
-/// - 线程约定（render.h）：所有 `mpv_render_*` 只在 `renderQueue` 上调用；更新回调只做合并调度；
-///   销毁时先在 `renderQueue` 上释放 render context，最后再 `mpv_terminate_destroy`。
-/// - 前后台：切后台后不再渲染（不执行任何绘制命令），回前台恢复。
+/// 基于 libmpv 0.36（Mpv.xcframework v0.6.0）的播放控制器。
+/// 解码 / 渲染 / 销毁 / 前后台门控由 MarcoMovie 的 `MMMpvNativeBridge`（Objective-C++，GPL-3.0）负责：
+/// - 解码：VideoToolbox 零拷贝 `videotoolbox`（真机）；模拟器或安全等级 ≥ 1 时为 `no`（软解）；
+/// - 渲染：专用串行渲染队列独占 OpenGL ES 3 上下文，mpv 画进 4 槽轮转离屏 FBO
+///   （IOSurface 支持的 CVPixelBuffer，ES3 下优先 RGBA16F 半浮点，失败退回 32BGRA），
+///   主线程用 Metal 把同一块 IOSurface 零拷贝贴到 CAMetalLayer（`MPVMetalVideoView`）；
+/// - 文本字幕不走 libass（桥接层设置 `sub-font-provider=none`），避免 CJK 字体扫描卡顿与内存峰值；
+/// - 切后台前同步排空渲染队列 + `glFinish` 并关闭 GL 上下文访问，后台不执行任何 GL / Metal 命令。
+/// 本类只做 Swift 侧适配：视图承载、Metal 帧展示、事件映射、日志、以及与播放页回调对接。
 final class MPVPlayerController: UIViewController {
     /// 是否开启 VideoToolbox 硬解（false = 纯软解，用于硬解失败后的最终降级）
     let hardwareDecode: Bool
@@ -268,7 +254,19 @@ final class MPVPlayerController: UIViewController {
     var onEnded: (() -> Void)?
     var onError: ((String) -> Void)?
 
-    var isMPVAlive: Bool { mpv != nil && renderContext != nil }
+    private var bridge: MMMpvNativeBridge?
+    private var isShuttingDown = false
+    private var cachedDuration: Double = 0
+    private var lastPaused = false
+    private var lastBuffering = false
+    private var lastPosLogBucket = -1
+    private var stableReported = false
+    private var endedReported = false
+    private var firstFrameLogged = false
+    private let firstFrameLock = NSLock()
+    private var pendingLoad: (url: String, headers: [String: String], startAt: Double?, paused: Bool)?
+
+    var isMPVAlive: Bool { bridge != nil && !isShuttingDown }
 
     init(hardwareDecode: Bool = true) {
         self.hardwareDecode = hardwareDecode
@@ -280,36 +278,6 @@ final class MPVPlayerController: UIViewController {
         super.init(coder: coder)
     }
 
-    private var mpv: OpaquePointer?
-    private var renderContext: OpaquePointer?
-    private let eventQueue = DispatchQueue(label: "com.vboxtv.mpv.events", qos: .userInteractive)
-    private let renderQueue = DispatchQueue(label: "com.vboxtv.mpv.render", qos: .userInteractive)
-    private let renderQueueKey = DispatchSpecificKey<UInt8>()
-    private let stateLock = NSLock()
-    private var renderScheduled = false
-    private var shuttingDown = false
-    private var renderingPaused = false
-    private var renderFailureLogged = false
-
-    // 仅 renderQueue 访问
-    private var slots: [MPVRenderSlot] = []
-    private var retiredSlotGroups: [[MPVRenderSlot]] = []
-    private var slotWidth = 0
-    private var slotHeight = 0
-    private var desiredWidth = 1280
-    private var desiredHeight = 720
-    private var videoDisplayWidth = 0
-    private var videoDisplayHeight = 0
-
-    private var pendingLoad: (url: String, headers: [String: String], startAt: Double?, paused: Bool)?
-    private var lastPaused = false
-    private var lastBuffering = false
-    private var cachedDuration: Double = 0
-    private var firstFrameLogged = false
-    private var stableReported = false
-    private var lastPosLogBucket = -1
-    private var aspectRefreshed = false
-
     private var displayView: MPVMetalVideoView? { view as? MPVMetalVideoView }
 
     override func loadView() {
@@ -318,247 +286,140 @@ final class MPVPlayerController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        renderQueue.setSpecific(key: renderQueueKey, value: 1)
         observeAppLifecycle()
-        setupMpv()
-        updateRequestedDrawableSize()
+        setupBridge()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let displayView, let bridge, !isShuttingDown else { return }
+        let size = displayView.drawablePixelSize
+        if size.width >= 2, size.height >= 2 {
+            bridge.resizeDrawable(size)
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        if let bridge {
+            bridge.setOnFrameReady(nil)
+            bridge.setOnEvent(nil)
+            bridge.destroy()
+        }
+    }
+
+    // MARK: 桥接初始化与配置
+
+    private func setupBridge() {
+        guard let displayView else { return }
+        var size = displayView.drawablePixelSize
+        if size.width < 2 || size.height < 2 {
+            size = CGSize(width: 1280, height: 720)
+        }
+        guard let created = MMMpvNativeBridge(renderSize: size) else {
+            Diag.log("mpv: bridge create failed (renderer unavailable)")
+            DispatchQueue.main.async { [weak self] in
+                self?.onError?("libmpv 渲染器初始化失败")
+            }
+            return
+        }
+        bridge = created
+        Diag.log("mpv: bridge ready renderer=gles-fbo-metal halfFloat=\(created.isHalfFloatFboActive) size=\(Int(size.width))x\(Int(size.height)) mem=\(Int(Diag.memoryFootprintMB()))MB")
+        configureOptions(created)
+
+        created.setOnFrameReady { [weak self, weak created] pixelBuffer in
+            guard let self, let active = created else { return }
+            active.setPixelBuffer(pixelBuffer, metalInUse: true)
+            self.firstFrameLock.lock()
+            let isFirst = !self.firstFrameLogged
+            if isFirst { self.firstFrameLogged = true }
+            self.firstFrameLock.unlock()
+            if isFirst {
+                Diag.stage("mpv-first-frame")
+                Diag.log("mpv: first frame target=\(CVPixelBufferGetWidth(pixelBuffer))x\(CVPixelBufferGetHeight(pixelBuffer)) renderer=gl-metal halfFloat=\(active.isHalfFloatFboActive) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = self.displayView, !self.isShuttingDown,
+                      UIApplication.shared.applicationState != .background else {
+                    active.setPixelBuffer(pixelBuffer, metalInUse: false)
+                    return
+                }
+                view.display(pixelBuffer: pixelBuffer, scaleX: 1, scaleY: 1) {
+                    active.setPixelBuffer(pixelBuffer, metalInUse: false)
+                }
+            }
+        }
+        created.setOnEvent { [weak self] name, payload in
+            self?.handleEvent(name, payload)
+        }
         if let pending = pendingLoad {
             pendingLoad = nil
             performLoad(url: pending.url, headers: pending.headers, startAt: pending.startAt, paused: pending.paused)
         }
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        updateRequestedDrawableSize()
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-        // 正常情况下 PlayerView 会调用 shutdown()（主线程释放）；这里只兜底同步释放
-        if let handle = mpv {
-            onRenderQueueSync {
-                if let rc = renderContext {
-                    mpv_render_context_set_update_callback(rc, nil, nil)
-                    mpv_render_context_free(rc)
-                }
-                renderContext = nil
-                slots.removeAll()
-                retiredSlotGroups.removeAll()
-            }
-            mpv_terminate_destroy(handle)
-        }
-    }
-
-    // MARK: 初始化
-
-    private func setupMpv() {
-        guard mpv == nil else { return }
-        guard let handle = mpv_create() else {
-            Diag.log("mpv: mpv_create failed")
-            return
-        }
-        mpv = handle
-        _ = mpv_request_log_messages(handle, "info")
-        _ = mpv_set_option_string(handle, "vo", "libmpv")
+    private func configureOptions(_ bridge: MMMpvNativeBridge) {
         let hwdec = MPVDecodeConfig.currentHwdec(hardware: hardwareDecode)
-        _ = mpv_set_option_string(handle, "hwdec", hwdec)
-        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec) safety=\(MPVSafety.currentLevel) renderer=sw")
-        _ = mpv_set_option_string(handle, "subs-match-os-language", "yes")
-        _ = mpv_set_option_string(handle, "subs-fallback", "yes")
-        _ = mpv_set_option_string(handle, "sub-auto", "no")
-        _ = mpv_set_option_string(handle, "osc", "no")
-        _ = mpv_set_option_string(handle, "osd-level", "0")
-        _ = mpv_set_option_string(handle, "input-default-bindings", "no")
-        _ = mpv_set_option_string(handle, "input-vo-keyboard", "no")
-        _ = mpv_set_option_string(handle, "terminal", "no")
-        _ = mpv_set_option_string(handle, "config", "no")
-        _ = mpv_set_option_string(handle, "keep-open", "yes")
-        _ = mpv_set_option_string(handle, "user-agent", HTTP.defaultUA)
-        // 网盘大文件（几十 GB 的 REMUX / MKV）走本机 HTTP 代理：限制预读与解码队列，避免内存暴涨被 jetsam 杀掉
-        _ = mpv_set_option_string(handle, "cache", "auto")
-        _ = mpv_set_option_string(handle, "cache-on-disk", "no")
-        _ = mpv_set_option_string(handle, "cache-secs", "6")
-        _ = mpv_set_option_string(handle, "demuxer-readahead-secs", "3")
-        _ = mpv_set_option_string(handle, "demuxer-max-bytes", "33554432")
-        _ = mpv_set_option_string(handle, "demuxer-max-back-bytes", "8388608")
-        _ = mpv_set_option_string(handle, "vd-queue-enable", "yes")
-        _ = mpv_set_option_string(handle, "vd-queue-max-bytes", "67108864")
-        _ = mpv_set_option_string(handle, "vd-queue-max-samples", "4")
-        _ = mpv_set_option_string(handle, "hwdec-extra-frames", "2")
-        _ = mpv_set_option_string(handle, "network-timeout", "15")
-        // 音频：手机扬声器 / 耳机统一立体声输出，避开 iOS AudioUnit 在 DDP5.1 / Atmos 等多声道布局上的兼容问题
-        _ = mpv_set_option_string(handle, "ao", "audiounit")
-        _ = mpv_set_option_string(handle, "audio-channels", "stereo")
-        // HDR / 10-bit 4K：固定 SDR 输出（Metal 层为 bgra8Unorm）并关闭逐帧峰值直方图，降低 CPU / GPU 压力
-        _ = mpv_set_option_string(handle, "tone-mapping", "bt.2390")
-        _ = mpv_set_option_string(handle, "hdr-compute-peak", "no")
-        _ = mpv_set_option_string(handle, "target-trc", "srgb")
-
-        let initStatus = mpv_initialize(handle)
-        if initStatus < 0 {
-            Diag.log("mpv: initialize failed: \(String(cString: mpv_error_string(initStatus)))")
-            return
-        }
-
-        // 软件渲染上下文：不需要 GL 上下文 / 纹理缓存 / FBO，任何线程创建都可以；这里仍放在 renderQueue 上保持线程归属一致
-        var rcStatus: Int32 = -1
-        renderQueue.sync {
-            let api = UnsafeMutableRawPointer(mutating: (MPV_RENDER_API_TYPE_SW as NSString).utf8String)
-            var params = [
-                mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
-                mpv_render_param()
-            ]
-            rcStatus = mpv_render_context_create(&renderContext, handle, &params)
-            if rcStatus >= 0, let rc = renderContext {
-                mpv_render_context_set_update_callback(
-                    rc,
-                    mpvRenderUpdate,
-                    UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-                )
-            } else {
-                renderContext = nil
-            }
-        }
-        if rcStatus < 0 {
-            Diag.log("mpv: render_context_create(sw) failed: \(String(cString: mpv_error_string(rcStatus)))")
+        // 解码：真机 VideoToolbox 零拷贝 videotoolbox；安全等级 ≥ 1 或模拟器为 no（软解）
+        bridge.setPropertyString("hwdec", value: hwdec)
+        bridge.setPropertyString("hwdec-image-format", value: "auto")
+        bridge.setPropertyString("vd-lavc-threads", value: "auto")
+        // 网络 / 播放节流（与 MarcoMovie 的真机稳定参数一致）
+        bridge.setPropertyString("tls-verify", value: "no")
+        bridge.setPropertyString("network-timeout", value: "12")
+        bridge.setPropertyString("cache-pause-initial", value: "no")
+        bridge.setPropertyString("cache-pause-wait", value: "0.25")
+        bridge.setPropertyString("demuxer-readahead-secs", value: "30")
+        bridge.setPropertyString("user-agent", value: HTTP.defaultUA)
+        // 画面按视频宽高比在 FBO 内留黑边（Metal 侧整屏 1:1 贴图）
+        bridge.setPropertyString("keepaspect", value: "yes")
+        bridge.setPropertyString("video-aspect-override", value: "-1")
+        // 按物理内存分级的 demuxer 缓存（与 MarcoMovie 相同策略），避免几十 GB 网盘文件把内存顶爆
+        let memGiB = Double(ProcessInfo.processInfo.physicalMemory) / (1024 * 1024 * 1024)
+        let maxBytes: String
+        let maxBackBytes: String
+        if memGiB <= 3.2 {
+            maxBytes = "48MiB"
+            maxBackBytes = "16MiB"
+        } else if memGiB <= 4.5 {
+            maxBytes = "64MiB"
+            maxBackBytes = "32MiB"
+        } else if memGiB <= 6.5 {
+            maxBytes = "160MiB"
+            maxBackBytes = "48MiB"
         } else {
-            Diag.log("mpv: render context ok renderer=sw target=\(desiredWidth)x\(desiredHeight) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            maxBytes = "256MiB"
+            maxBackBytes = "64MiB"
         }
-        mpv_observe_property(handle, 0, "time-pos", MPV_FORMAT_DOUBLE)
-        mpv_observe_property(handle, 0, "duration", MPV_FORMAT_DOUBLE)
-        mpv_observe_property(handle, 0, "pause", MPV_FORMAT_FLAG)
-        mpv_observe_property(handle, 0, "paused-for-cache", MPV_FORMAT_FLAG)
-        mpv_observe_property(handle, 0, "eof-reached", MPV_FORMAT_FLAG)
-        mpv_observe_property(handle, 0, "dwidth", MPV_FORMAT_INT64)
-        mpv_observe_property(handle, 0, "dheight", MPV_FORMAT_INT64)
-        mpv_set_wakeup_callback(handle, { ctx in
-            guard let ctx else { return }
-            let controller = Unmanaged<MPVPlayerController>.fromOpaque(ctx).takeUnretainedValue()
-            controller.readEvents()
-        }, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()))
+        bridge.setPropertyString("demuxer-max-bytes", value: maxBytes)
+        bridge.setPropertyString("demuxer-max-back-bytes", value: maxBackBytes)
+        Diag.log("mpv: init decode=\(hardwareDecode ? "hardware" : "software") hwdec=\(hwdec) safety=\(MPVSafety.currentLevel) renderer=gles-fbo-metal cache=\(maxBytes)")
     }
 
-    // MARK: 离屏目标槽位（仅 renderQueue 调用）
-
-    private func allocateSlotsOnQueue(width: Int, height: Int) -> Bool {
-        guard width >= 64, height >= 64 else { return false }
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferMetalCompatibilityKey: true,
-            kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
-        ]
-        var created: [MPVRenderSlot] = []
-        for _ in 0..<MPVRenderSlot.slotCount {
-            var pixelBufferOut: CVPixelBuffer?
-            let status = CVPixelBufferCreate(
-                kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBufferOut
-            )
-            guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
-                Diag.log("mpv: sw target alloc failed: CVPixelBufferCreate status=\(status)")
-                return false
-            }
-            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer))
-        }
-        // 旧槽位可能仍有 Metal 正在采样：移入待回收组，等其完成回调后再释放
-        retireCurrentSlotsOnQueue()
-        slots = created
-        slotWidth = width
-        slotHeight = height
-        Diag.log("mpv: sw target allocated \(width)x\(height) slots=\(created.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
-        return true
-    }
-
-    private func retireCurrentSlotsOnQueue() {
-        let old = slots
-        slots.removeAll()
-        guard !old.isEmpty else { return }
-        if old.allSatisfy({ !$0.inUse }) {
-            return
-        }
-        retiredSlotGroups.append(old)
-    }
-
-    private func cleanupRetiredSlotsOnQueue() {
-        guard !retiredSlotGroups.isEmpty else { return }
-        retiredSlotGroups = retiredSlotGroups.filter { !$0.allSatisfy({ !$0.inUse }) }
-    }
-
-    /// 离屏目标尺寸：mpv 会把画面缩放铺满整个目标，因此目标按「视频显示宽高比（dwidth×dheight）在 drawable 内等比缩放」分配，
-    /// 余下的黑边由 Metal 只绘制目标对应大小的四边形实现。
-    private func fittedTargetSize() -> (width: Int, height: Int) {
-        let maxW = max(64, desiredWidth)
-        let maxH = max(64, desiredHeight)
-        let vw = videoDisplayWidth
-        let vh = videoDisplayHeight
-        guard vw > 0, vh > 0 else { return (maxW, maxH) }
-        let scale = min(Double(maxW) / Double(vw), Double(maxH) / Double(vh))
-        let width = min(maxW, max(2, Int((Double(vw) * scale).rounded())))
-        let height = min(maxH, max(2, Int((Double(vh) * scale).rounded())))
-        return (width, height)
-    }
-
-    private func reallocateSlotsIfNeededOnQueue() {
-        let target = fittedTargetSize()
-        if !slots.isEmpty, slotWidth == target.width, slotHeight == target.height { return }
-        _ = allocateSlotsOnQueue(width: target.width, height: target.height)
-    }
-
-    private func updateRequestedDrawableSize() {
-        guard let displayView else { return }
-        let size = displayView.drawablePixelSize
-        let width = min(3840, max(64, Int(size.width.rounded())))
-        let height = min(3840, max(64, Int(size.height.rounded())))
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            guard self.desiredWidth != width || self.desiredHeight != height else { return }
-            self.desiredWidth = width
-            self.desiredHeight = height
-            Diag.log("mpv: target desired \(width)x\(height)")
-            self.reallocateSlotsIfNeededOnQueue()
-            if !self.isBlocked(), self.renderContext != nil {
-                self.scheduleRender()
-            }
-        }
-    }
-
-    // MARK: 前后台（后台不渲染）
+    // MARK: 前后台（后台零 GL / 零 Metal）
 
     private func observeAppLifecycle() {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(appWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     @objc private func appWillResignActive() {
-        stateLock.lock()
-        renderingPaused = true
-        stateLock.unlock()
-    }
-
-    @objc private func appDidEnterBackground() {
-        stateLock.lock()
-        renderingPaused = true
-        stateLock.unlock()
+        guard let bridge, !isShuttingDown else { return }
+        bridge.setRenderingPaused(true)
+        bridge.setBackgroundSoftwarePiPMode(false, allowGLContextAccess: false)
     }
 
     @objc private func appDidBecomeActive() {
-        stateLock.lock()
-        renderingPaused = false
-        stateLock.unlock()
-        scheduleRender()
-    }
-
-    private func isBlocked() -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return shuttingDown || renderingPaused
+        guard let bridge, !isShuttingDown else { return }
+        bridge.setBackgroundSoftwarePiPMode(false, allowGLContextAccess: true)
+        bridge.setRenderingPaused(false)
     }
 
     // MARK: 播放控制
 
     func load(url: String, headers: [String: String], startAt: Double? = nil, paused: Bool = false) {
-        guard mpv != nil else {
+        guard bridge != nil, !isShuttingDown else {
             pendingLoad = (url, headers, startAt, paused)
             return
         }
@@ -566,33 +427,31 @@ final class MPVPlayerController: UIViewController {
     }
 
     private func performLoad(url: String, headers: [String: String], startAt: Double?, paused: Bool) {
-        guard let handle = mpv else { return }
+        guard let bridge, !isShuttingDown else { return }
         cachedDuration = 0
-        firstFrameLogged = false
-        stableReported = false
         lastPosLogBucket = -1
-        aspectRefreshed = false
-        renderFailureLogged = false
+        stableReported = false
+        endedReported = false
+        firstFrameLock.lock()
+        firstFrameLogged = false
+        firstFrameLock.unlock()
         let fields = headers
             .filter { !$0.key.isEmpty && !$0.value.isEmpty && $0.key.lowercased() != "range" }
             .map { "\($0.key): \($0.value)" }
-            .joined(separator: ",")
-        _ = mpv_set_option_string(handle, "http-header-fields", fields)
+        bridge.setHttpHeaderFields(fields)
         if let start = startAt, start.isFinite, start > 0 {
-            _ = mpv_set_option_string(handle, "start", String(format: "%.2f", start))
+            bridge.setPropertyString("start", value: String(format: "%.2f", start))
         } else {
-            _ = mpv_set_option_string(handle, "start", "none")
+            bridge.setPropertyString("start", value: "none")
         }
-        command("loadfile", [url, "replace"])
+        bridge.command(["loadfile", url, "replace"])
         if paused {
             setPause(true)
         }
     }
 
     func setPause(_ paused: Bool) {
-        guard mpv != nil else { return }
-        var value: Int32 = paused ? 1 : 0
-        mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &value)
+        bridge?.setPropertyString("pause", value: paused ? "yes" : "no")
     }
 
     func togglePause() {
@@ -600,34 +459,17 @@ final class MPVPlayerController: UIViewController {
     }
 
     func seek(to seconds: Double) {
-        guard seconds.isFinite, mpv != nil else { return }
-        command("seek", [String(format: "%.2f", max(0, seconds)), "absolute", "exact"])
+        guard seconds.isFinite else { return }
+        bridge?.command(["seek", String(format: "%.2f", max(0, seconds)), "absolute"])
     }
 
     func setSpeed(_ speed: Double) {
-        guard mpv != nil else { return }
-        var value = speed
-        mpv_set_property(mpv, "speed", MPV_FORMAT_DOUBLE, &value)
+        guard speed.isFinite else { return }
+        bridge?.setPropertyString("speed", value: String(format: "%.2f", speed))
     }
 
     func getFlag(_ name: String) -> Bool {
-        guard let handle = mpv else { return false }
-        var value: Int32 = 0
-        mpv_get_property(handle, name, MPV_FORMAT_FLAG, &value)
-        return value != 0
-    }
-
-    func getDouble(_ name: String) -> Double {
-        guard let handle = mpv else { return 0 }
-        var value = Double()
-        mpv_get_property(handle, name, MPV_FORMAT_DOUBLE, &value)
-        return value
-    }
-
-    func getString(_ name: String) -> String {
-        guard let handle = mpv, let cstr = mpv_get_property_string(handle, name) else { return "" }
-        defer { mpv_free(cstr) }
-        return String(cString: cstr)
+        bridge?.getPropertyFlag(name, defaultValue: false) ?? false
     }
 
     /// 主动停止并释放 mpv 实例（可重复调用，必须在主线程调用；非主线程会自动切回主线程）。
@@ -636,386 +478,114 @@ final class MPVPlayerController: UIViewController {
             DispatchQueue.main.async { [weak self] in self?.shutdown() }
             return
         }
-        teardownOnMain()
-    }
-
-    /// 释放顺序遵循 libmpv 约定：停绘制 → 清更新回调 → 在渲染队列释放 render context → 最后在事件队列 `mpv_terminate_destroy`。
-    private func teardownOnMain() {
-        stateLock.lock()
-        if shuttingDown {
-            stateLock.unlock()
-            return
-        }
-        shuttingDown = true
-        renderingPaused = true
-        stateLock.unlock()
-        let handle = mpv
-        let rc = renderContext
-        mpv = nil
-        renderContext = nil
+        guard !isShuttingDown else { return }
+        isShuttingDown = true
+        let current = bridge
+        bridge = nil
         pendingLoad = nil
         onTime = nil
         onState = nil
         onFileLoaded = nil
         onEnded = nil
         onError = nil
-        onRenderQueueSync { [weak self] in
-            guard let self else { return }
-            if let rc {
-                mpv_render_context_set_update_callback(rc, nil, nil)
-                mpv_render_context_free(rc)
-            }
-            self.slots.removeAll()
-            self.retiredSlotGroups.removeAll()
-        }
-        if let handle {
-            // 保证 terminate 期间 self 仍存活（唤醒回调持有 self 的 unretained 指针）
-            let keepAlive = self
-            eventQueue.async {
-                mpv_terminate_destroy(handle)
-                withExtendedLifetime(keepAlive) {}
-            }
+        if let current {
+            current.setOnFrameReady(nil)
+            current.setOnEvent(nil)
+            current.destroy()
         }
     }
 
-    // MARK: 事件循环
+    // MARK: 事件映射（桥接层已切到主线程回调）
 
-    fileprivate func readEvents() {
-        eventQueue.async { [weak self] in
-            guard let self else { return }
-            while let handle = self.mpv {
-                guard let event = mpv_wait_event(handle, 0) else { break }
-                let eventID = event.pointee.event_id
-                if eventID == MPV_EVENT_NONE { break }
-                switch eventID {
-                case MPV_EVENT_PROPERTY_CHANGE:
-                    self.handlePropertyChange(event)
-                case MPV_EVENT_FILE_LOADED:
-                    let duration = self.getDouble("duration")
-                    if duration.isFinite, duration > 0 { self.cachedDuration = duration }
-                    self.refreshVideoAspectFromEventThread()
-                    let hwdecNow = self.getString("hwdec-current")
-                    let videoCodec = self.getString("video-codec")
-                    let pixelFormat = self.getString("video-params/pixelformat")
-                    let primaries = self.getString("video-params/primaries")
-                    Diag.stage("mpv-loaded")
-                    Diag.log("mpv: stream opened dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) hwdec-current=\(hwdecNow.isEmpty ? "?" : hwdecNow) video=\(videoCodec.isEmpty ? "?" : videoCodec) pix=\(pixelFormat.isEmpty ? "?" : pixelFormat) primaries=\(primaries.isEmpty ? "?" : primaries) mem=\(Int(Diag.memoryFootprintMB()))MB")
-                    self.dispatchMain { [weak self] in
-                        guard let self else { return }
-                        let dur = duration > 0 ? duration : self.cachedDuration
-                        self.onFileLoaded?(dur)
-                    }
-                case MPV_EVENT_END_FILE:
-                    if let pointer = event.pointee.data {
-                        let end = UnsafePointer<mpv_event_end_file>(OpaquePointer(pointer))!.pointee
-                        let reason = end.reason
-                        let code = end.error
-                        if reason == MPV_END_FILE_REASON_EOF || reason == MPV_END_FILE_REASON_REDIRECT {
-                            if reason == MPV_END_FILE_REASON_EOF {
-                                self.dispatchMain { [weak self] in self?.onEnded?() }
-                            }
-                        } else if reason == MPV_END_FILE_REASON_ERROR {
-                            let message = code < 0 ? String(cString: mpv_error_string(code)) : "playback error"
-                            Diag.log("mpv: end-file error \(message)")
-                            self.dispatchMain { [weak self] in self?.onError?(message) }
-                        }
-                    }
-                case MPV_EVENT_LOG_MESSAGE:
-                    if let pointer = event.pointee.data {
-                        let message = UnsafePointer<mpv_event_log_message>(OpaquePointer(pointer))!.pointee
-                        let level = message.level.map { String(cString: $0) } ?? ""
-                        let prefix = message.prefix.map { String(cString: $0) } ?? ""
-                        let text = message.text.map { String(cString: $0) } ?? ""
-                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let lower = level.lowercased()
-                        let isProblem = lower.contains("error") || lower.contains("fatal") || lower.contains("warn")
-                        let infoPrefixes = ["cplayer", "vd", "vo", "gl", "libmpv_render", "hwdec", "lavf", "demux", "stream", "ao", "file", "sws", "zimg"]
-                        let isKeyInfo = lower.contains("info") && infoPrefixes.contains { prefix.contains($0) }
-                        if !trimmed.isEmpty, isProblem || isKeyInfo {
-                            Diag.log("mpv: [\(prefix)] \(String(trimmed.prefix(240)))")
-                        }
-                    }
-                case MPV_EVENT_SHUTDOWN:
-                    // mpv 内核自行退出：render context 必须在主线程 / 渲染队列上释放
-                    let errorCallback = self.onError
-                    self.dispatchMain { [weak self] in
-                        guard let self, self.mpv != nil else { return }
-                        self.teardownOnMain()
-                        errorCallback?("mpv 内核已退出")
-                    }
-                default:
-                    break
-                }
-            }
-        }
-    }
-
-    private func handlePropertyChange(_ event: UnsafePointer<mpv_event>) {
-        guard let pointer = event.pointee.data else { return }
-        let property = UnsafePointer<mpv_event_property>(OpaquePointer(pointer))!.pointee
-        guard let namePointer = property.name else { return }
-        let name = String(cString: namePointer)
+    private func handleEvent(_ name: String, _ payload: [String: Any]) {
+        guard !isShuttingDown else { return }
         switch name {
-        case "time-pos":
-            guard property.format == MPV_FORMAT_DOUBLE, let data = property.data else { return }
-            let position = data.assumingMemoryBound(to: Double.self).pointee
-            let duration = cachedDuration
-            if !stableReported, position.isFinite, position >= MPVSessionGuard.stableSeconds {
-                stableReported = true
-                MPVSessionGuard.markStable()
-            }
-            if !aspectRefreshed, position.isFinite, position >= 0 {
-                aspectRefreshed = refreshVideoAspectFromEventThread()
-            }
-            if position.isFinite, position >= 1 {
-                let bucket = Int(position) / 5
-                if bucket != lastPosLogBucket {
-                    lastPosLogBucket = bucket
-                    Diag.log("mpv: pos=\(Int(position))s mem=\(Int(Diag.memoryFootprintMB()))MB")
+        case "file-loaded":
+            let flagged = bridge?.getPropertyDouble("duration", defaultValue: 0) ?? 0
+            if flagged.isFinite, flagged > 0 { cachedDuration = flagged }
+            let hwdecNow = bridge?.getPropertyString("hwdec-current") ?? ""
+            let videoCodec = bridge?.getPropertyString("video-codec") ?? ""
+            let pixelFormat = bridge?.getPropertyString("video-params/pixelformat") ?? ""
+            let primaries = bridge?.getPropertyString("video-params/primaries") ?? ""
+            Diag.stage("mpv-loaded")
+            Diag.log("mpv: stream opened dur=\(String(format: "%.1f", flagged.isFinite ? flagged : 0)) hwdec-current=\(hwdecNow.isEmpty ? "?" : hwdecNow) video=\(videoCodec.isEmpty ? "?" : videoCodec) pix=\(pixelFormat.isEmpty ? "?" : pixelFormat) primaries=\(primaries.isEmpty ? "?" : primaries) halfFloat=\(bridge?.isHalfFloatFboActive ?? false) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            onFileLoaded?(flagged)
+        case "property-change":
+            guard let prop = payload["name"] as? String else { return }
+            switch prop {
+            case "time-pos":
+                guard let position = payload["value"] as? Double, position.isFinite, position >= 0 else { return }
+                if !stableReported, position >= MPVSessionGuard.stableSeconds {
+                    stableReported = true
+                    MPVSessionGuard.markStable()
                 }
-            }
-            dispatchMain { [weak self] in
-                self?.onTime?(position, duration)
-            }
-        case "duration":
-            guard property.format == MPV_FORMAT_DOUBLE, let data = property.data else { return }
-            let duration = data.assumingMemoryBound(to: Double.self).pointee
-            if duration.isFinite, duration > 0 { cachedDuration = duration }
-            let position = getDouble("time-pos")
-            dispatchMain { [weak self] in
-                self?.onTime?(position, duration)
-            }
-        case "pause":
-            guard property.format == MPV_FORMAT_FLAG, let data = property.data else { return }
-            let paused = data.assumingMemoryBound(to: Int32.self).pointee != 0
-            lastPaused = paused
-            emitState()
-        case "paused-for-cache":
-            guard property.format == MPV_FORMAT_FLAG, let data = property.data else { return }
-            let buffering = data.assumingMemoryBound(to: Int32.self).pointee != 0
-            lastBuffering = buffering
-            emitState()
-        case "eof-reached":
-            guard property.format == MPV_FORMAT_FLAG, let data = property.data else { return }
-            let reached = data.assumingMemoryBound(to: Int32.self).pointee != 0
-            if reached {
-                dispatchMain { [weak self] in self?.onEnded?() }
-            }
-        case "dwidth", "dheight":
-            guard property.format == MPV_FORMAT_INT64, let data = property.data else { return }
-            let value = Int(data.assumingMemoryBound(to: Int64.self).pointee)
-            renderQueue.async { [weak self] in
-                guard let self else { return }
-                if name == "dwidth" {
-                    if self.videoDisplayWidth == value { return }
-                    self.videoDisplayWidth = value
-                } else {
-                    if self.videoDisplayHeight == value { return }
-                    self.videoDisplayHeight = value
+                if position >= 1 {
+                    let bucket = Int(position) / 5
+                    if bucket != lastPosLogBucket {
+                        lastPosLogBucket = bucket
+                        Diag.log("mpv: pos=\(Int(position))s mem=\(Int(Diag.memoryFootprintMB()))MB")
+                    }
                 }
-                if !self.isBlocked(), self.renderContext != nil {
-                    self.reallocateSlotsIfNeededOnQueue()
-                    self.scheduleRender()
+                onTime?(position, cachedDuration)
+            case "duration":
+                if let duration = payload["value"] as? Double, duration.isFinite, duration > 0 {
+                    cachedDuration = duration
                 }
+            case "pause":
+                lastPaused = (payload["value"] as? Bool) ?? false
+                emitState()
+            case "paused-for-cache":
+                lastBuffering = (payload["value"] as? Bool) ?? false
+                emitState()
+            case "eof-reached":
+                if (payload["value"] as? Bool) == true {
+                    reportEndedOnce()
+                }
+            default:
+                break
+            }
+        case "end-file":
+            let reason = (payload["reason"] as? Int) ?? -1
+            if reason == 0 {
+                reportEndedOnce()
+            } else if reason == 4 {
+                let message = (payload["errorString"] as? String) ?? "playback error"
+                Diag.log("mpv: end-file error \(message)")
+                onError?(message)
+            }
+        case "log-message":
+            let prefix = (payload["prefix"] as? String) ?? ""
+            let level = ((payload["level"] as? String) ?? "").lowercased()
+            let text = ((payload["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let isProblem = level.contains("error") || level.contains("fatal") || level.contains("warn")
+            let infoPrefixes = ["cplayer", "vd", "vo", "gl", "libmpv_render", "hwdec", "lavf", "demux", "stream", "ao", "file", "sws", "zimg"]
+            let isKeyInfo = level.contains("info") && infoPrefixes.contains { prefix.contains($0) }
+            if !text.isEmpty, isProblem || isKeyInfo {
+                Diag.log("mpv: [\(prefix)] \(String(text.prefix(240)))")
+            }
+        case "shutdown":
+            if !isShuttingDown {
+                onError?("mpv 内核已退出")
             }
         default:
             break
         }
     }
 
-    /// 在事件线程读取视频显示尺寸（dwidth/dheight，含宽高比修正；取不到时退回 width/height），
-    /// 交给渲染队列按「视频宽高比在 drawable 内等比缩放」重新分配离屏目标。
-    @discardableResult
-    private func refreshVideoAspectFromEventThread() -> Bool {
-        guard let handle = mpv else { return false }
-        var dw: Int64 = 0
-        var dh: Int64 = 0
-        mpv_get_property(handle, "dwidth", MPV_FORMAT_INT64, &dw)
-        mpv_get_property(handle, "dheight", MPV_FORMAT_INT64, &dh)
-        if dw <= 0 || dh <= 0 {
-            var w: Int64 = 0
-            var h: Int64 = 0
-            mpv_get_property(handle, "width", MPV_FORMAT_INT64, &w)
-            mpv_get_property(handle, "height", MPV_FORMAT_INT64, &h)
-            if dw <= 0 { dw = w }
-            if dh <= 0 { dh = h }
-        }
-        let vw = Int(dw)
-        let vh = Int(dh)
-        guard vw > 0, vh > 0 else { return false }
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            if self.videoDisplayWidth == vw, self.videoDisplayHeight == vh { return }
-            self.videoDisplayWidth = vw
-            self.videoDisplayHeight = vh
-            let target = self.fittedTargetSize()
-            Diag.log("mpv: video display \(vw)x\(vh) -> target \(target.width)x\(target.height)")
-            if !self.isBlocked(), self.renderContext != nil {
-                self.reallocateSlotsIfNeededOnQueue()
-                self.scheduleRender()
-            }
-        }
-        return true
-    }
-
     private func emitState() {
-        let playing = !lastPaused
-        let buffering = lastBuffering
-        dispatchMain { [weak self] in
-            self?.onState?(playing, buffering)
-        }
+        onState?(!lastPaused, lastBuffering)
     }
 
-    private func dispatchMain(_ block: @escaping () -> Void) {
-        if Thread.isMainThread {
-            block()
-        } else {
-            DispatchQueue.main.async(execute: block)
-        }
+    private func reportEndedOnce() {
+        guard !endedReported else { return }
+        endedReported = true
+        onEnded?()
     }
-
-    // MARK: 渲染（专用串行 renderQueue，调用 libmpv 软件渲染 API）
-
-    /// mpv 更新回调（mpv 内部线程）：合并调度到渲染队列，不在回调里直接调用任何 mpv_render_* 接口。
-    fileprivate func scheduleRender() {
-        stateLock.lock()
-        if shuttingDown || renderingPaused {
-            stateLock.unlock()
-            return
-        }
-        if renderScheduled {
-            stateLock.unlock()
-            return
-        }
-        renderScheduled = true
-        stateLock.unlock()
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            self.stateLock.lock()
-            self.renderScheduled = false
-            self.stateLock.unlock()
-            self.renderOnQueue()
-        }
-    }
-
-    private func onRenderQueueSync(_ block: () -> Void) {
-        if DispatchQueue.getSpecific(key: renderQueueKey) != nil {
-            block()
-        } else {
-            renderQueue.sync(execute: block)
-        }
-    }
-
-    private func renderOnQueue() {
-        guard !isBlocked() else { return }
-        guard let rc = renderContext, mpv != nil else { return }
-        reallocateSlotsIfNeededOnQueue()
-        guard !slots.isEmpty else { return }
-        _ = mpv_render_context_update(rc)
-        // 3 个槽位都被 Metal 占用：跳过本帧（不阻塞 mpv 的节拍），槽位释放后会重新调度补上最新帧
-        guard let slot = slots.first(where: { !$0.inUse }) else { return }
-        let width = slotWidth
-        let height = slotHeight
-        guard width > 0, height > 0 else { return }
-        CVPixelBufferLockBaseAddress(slot.pixelBuffer, [])
-        guard let base = CVPixelBufferGetBaseAddress(slot.pixelBuffer) else {
-            CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, [])
-            return
-        }
-        var size: [Int32] = [Int32(width), Int32(height)]
-        var lineSize = CVPixelBufferGetBytesPerRow(slot.pixelBuffer)
-        let format = UnsafeMutableRawPointer(mutating: ("bgr0" as NSString).utf8String)
-        var renderStatus: Int32 = 0
-        size.withUnsafeMutableBytes { sizePointer in
-            withUnsafeMutablePointer(to: &lineSize) { stridePointer in
-                var params = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePointer.baseAddress),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: format),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: stridePointer),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: base),
-                    mpv_render_param()
-                ]
-                renderStatus = mpv_render_context_render(rc, &params)
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, [])
-        guard renderStatus >= 0 else {
-            if !renderFailureLogged {
-                renderFailureLogged = true
-                Diag.log("mpv: sw render failed: \(String(cString: mpv_error_string(renderStatus)))")
-            }
-            return
-        }
-        mpv_render_context_report_swap(rc)
-        slot.inUse = true
-        let pixelBuffer = slot.pixelBuffer
-        let slotRef = slot
-        let scaleX = Float(slotWidth) / Float(max(desiredWidth, 1))
-        let scaleY = Float(slotHeight) / Float(max(desiredHeight, 1))
-        if !firstFrameLogged {
-            firstFrameLogged = true
-            Diag.stage("mpv-first-frame")
-            Diag.log("mpv: first frame target=\(slotWidth)x\(slotHeight) drawable=\(desiredWidth)x\(desiredHeight) renderer=sw-metal slots=\(slots.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
-        }
-        if isBlocked() {
-            slotRef.inUse = false
-            return
-        }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let displayView = self.displayView,
-                  UIApplication.shared.applicationState != .background else {
-                self?.releaseSlotAsync(slotRef)
-                return
-            }
-            displayView.display(pixelBuffer: pixelBuffer, scaleX: scaleX, scaleY: scaleY) { [weak self] in
-                self?.releaseSlotAsync(slotRef)
-            }
-        }
-    }
-
-    /// Metal 完成一帧后释放槽位，并重新调度渲染（若期间有被跳过的帧 / 尺寸变化）。
-    private func releaseSlotAsync(_ slot: MPVRenderSlot) {
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            slot.inUse = false
-            self.cleanupRetiredSlotsOnQueue()
-            self.reallocateSlotsIfNeededOnQueue()
-            if !self.isBlocked(), self.renderContext != nil {
-                self.scheduleRender()
-            }
-        }
-    }
-
-    // MARK: 工具
-
-    private func command(_ name: String, _ args: [String] = []) {
-        guard let handle = mpv else { return }
-        var fullArgs: [String?] = [name]
-        fullArgs.append(contentsOf: args.map { Optional($0) })
-        fullArgs.append(nil)
-        var cArgs = fullArgs.map { $0.flatMap { UnsafePointer<CChar>(strdup($0)) } }
-        defer {
-            for pointer in cArgs where pointer != nil {
-                free(UnsafeMutablePointer(mutating: pointer!))
-            }
-        }
-        let status = mpv_command(handle, &cArgs)
-        if status < 0 {
-            Diag.log("mpv: command \(name) failed: \(String(cString: mpv_error_string(status)))")
-        }
-    }
-}
-
-/// mpv render 更新回调（mpv 内部线程）：只做合并调度，不在回调里调用任何 mpv_render_* 接口。
-private func mpvRenderUpdate(_ ctx: UnsafeMutableRawPointer?) {
-    guard let ctx else { return }
-    let controller = Unmanaged<MPVPlayerController>.fromOpaque(ctx).takeUnretainedValue()
-    controller.scheduleRender()
 }
 
 // MARK: - SwiftUI 承载
 
-/// 把已创建的 `MPVPlayerController`（libmpv 软件渲染 + Metal 显示）嵌入 SwiftUI 视图层级。
+/// 把已创建的 `MPVPlayerController`（MarcoMovie 桥接：GLES3 FBO + Metal 显示）嵌入 SwiftUI 视图层级。
 struct MPVHostView: UIViewControllerRepresentable {
     let controller: MPVPlayerController
 
