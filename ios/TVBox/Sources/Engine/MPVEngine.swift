@@ -511,8 +511,10 @@ final class MPVPlayerController: UIViewController {
             var cvTextureOut: CVOpenGLESTexture?
             let texStatus = CVOpenGLESTextureCacheCreateTextureFromImage(
                 kCFAllocatorDefault, cache, pixelBuffer, nil,
-                GLenum(GL_TEXTURE_2D), GL_RGBA, GLenum(GL_BGRA), GLenum(GL_UNSIGNED_BYTE),
-                0, width, height, &cvTextureOut
+                GLenum(GL_TEXTURE_2D), GL_RGBA,
+                GLsizei(width), GLsizei(height),
+                GLenum(GL_BGRA), GLenum(GL_UNSIGNED_BYTE),
+                0, &cvTextureOut
             )
             guard texStatus == kCVReturnSuccess, let cvTexture = cvTextureOut else {
                 discardSlots(created)
