@@ -109,6 +109,11 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/Frameworks"
+        # 预编译的 libmpv 系列 framework 不参与 Xcode 的 strip / bitcode_strip（新版 bitcode_strip 会报
+        # "link edit information does not fill the __LINKEDIT segment"），与 MarcoMovie 的工程设置一致
+        STRIP_INSTALLED_PRODUCT: NO
+        DEPLOYMENT_POSTPROCESSING: NO
+        COPY_PHASE_STRIP: NO
         SWIFT_OPTIMIZATION_LEVEL: "-Onone"
         SWIFT_COMPILATION_MODE: wholemodule
       configs:
