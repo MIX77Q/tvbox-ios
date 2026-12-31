@@ -1147,7 +1147,7 @@ static void MMMpvRenderUpdateCallback(void *cbCtx) {
                         glReadPixels(0, 0, _width, _height, GL_BGRA, GL_UNSIGNED_BYTE, scratch.data());
                         uint8_t *dst = (uint8_t *)baseAddr;
                         for (int row = 0; row < _height; row++) {
-                            memcpy(dst + (size_t)row * stride,
+                            std::memcpy(dst + (size_t)row * stride,
                                    scratch.data() + (size_t)row * (size_t)_width * 4,
                                    (size_t)_width * 4);
                         }
