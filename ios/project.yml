@@ -37,41 +37,23 @@ targets:
       # libmpv 0.36（media-kit/libmpv-darwin-build v0.6.0，与 MarcoMovie 相同的 18 个 xcframework）
       # 由 .github/workflows/build-ipa.yml 的 "Fetch libmpv xcframeworks" 步骤下载校验后解压到 ios/Frameworks/
       - framework: Frameworks/Mpv.xcframework
-        embed: true
       - framework: Frameworks/Ass.xcframework
-        embed: true
       - framework: Frameworks/Avcodec.xcframework
-        embed: true
       - framework: Frameworks/Avfilter.xcframework
-        embed: true
       - framework: Frameworks/Avformat.xcframework
-        embed: true
       - framework: Frameworks/Avutil.xcframework
-        embed: true
       - framework: Frameworks/Dav1d.xcframework
-        embed: true
       - framework: Frameworks/Freetype.xcframework
-        embed: true
       - framework: Frameworks/Fribidi.xcframework
-        embed: true
       - framework: Frameworks/Harfbuzz.xcframework
-        embed: true
       - framework: Frameworks/Mbedcrypto.xcframework
-        embed: true
       - framework: Frameworks/Mbedtls.xcframework
-        embed: true
       - framework: Frameworks/Mbedx509.xcframework
-        embed: true
       - framework: Frameworks/Png16.xcframework
-        embed: true
       - framework: Frameworks/Swresample.xcframework
-        embed: true
       - framework: Frameworks/Swscale.xcframework
-        embed: true
       - framework: Frameworks/Uchardet.xcframework
-        embed: true
       - framework: Frameworks/Xml2.xcframework
-        embed: true
     settings:
       base:
         PRODUCT_NAME: TVBox
@@ -124,6 +106,34 @@ targets:
         shell: /bin/sh
         script: |
           sh "$SRCROOT/scripts/install_python_runtime.sh"
+        basedOnDependencyAnalysis: false
+    postBuildScripts:
+      # 预编译的 libmpv 系列 framework 不走 Xcode 的 Embed Frameworks（其 builtin-copy 会对二进制执行
+      # bitcode_strip，在 media-kit v0.6.0 的旧式二进制上报错）；改为构建后按 SDK 手动拷入 App/Frameworks
+      # （与 MarcoMovie 的 embed_runtimes_into_app 做法一致）。
+      - name: Embed libmpv Frameworks
+        shell: /bin/sh
+        script: |
+          set -e
+          DEST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$DEST"
+          if [ "$PLATFORM_NAME" = "iphonesimulator" ]; then
+            SLICE="ios-arm64_x86_64-simulator"
+          else
+            SLICE="ios-arm64"
+          fi
+          for xcfw in "$SRCROOT/Frameworks/"*.xcframework; do
+            name="$(basename "$xcfw" .xcframework)"
+            src="$xcfw/$SLICE/$name.framework"
+            if [ ! -d "$src" ]; then
+              echo "error: missing slice $src"
+              exit 1
+            fi
+            rm -rf "$DEST/$name.framework"
+            cp -R "$src" "$DEST/$name.framework"
+            rm -rf "$DEST/$name.framework/Headers" "$DEST/$name.framework/PrivateHeaders" "$DEST/$name.framework/Modules" "$DEST/$name.framework/_CodeSignature"
+            echo "embedded $name.framework"
+          done
         basedOnDependencyAnalysis: false
     scheme:
       testTargets: []
