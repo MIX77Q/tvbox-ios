@@ -1,0 +1,22 @@
+PAGE home: ALIVE after 30s
+PAGE home: screenshot ok (attempt 1, ink=0.7454 diff=0.4674)
+PAGE detail: ALIVE after 14s
+PAGE detail: screenshot ok (attempt 1, ink=0.3700 diff=0.2893)
+PAGE player: ALIVE after 22s
+PAGE player: screenshot ok (attempt 1, ink=0.2963 diff=0.3136)
+PAGE player-land: ALIVE after 22s
+PAGE player-land: screenshot ok (attempt 1, ink=0.5293 diff=0.3105)
+PAGE player-mpv: ALIVE after 26s
+PAGE player-mpv: screenshot ok (attempt 1, ink=0.2946 diff=0.3145)
+PAGE player-mpv-soft: ALIVE after 26s
+PAGE player-mpv-soft: screenshot ok (attempt 1, ink=0.2946 diff=0.3145)
+PAGE settings: ALIVE after 12s
+PAGE settings: screenshot ok (attempt 1, ink=0.0973 diff=0.6503)
+PAGE records: ALIVE after 12s
+PAGE records: screenshot ok (attempt 1, ink=0.0787 diff=0.6589)
+PAGE following: ALIVE after 12s
+PAGE following: screenshot ok (attempt 1, ink=0.0911 diff=0.6688)
+PAGE search: ALIVE after 12s
+PAGE search: screenshot ok (attempt 1, ink=0.3020 diff=0.5403)
+PAGE rotate: ALIVE after 14s
+PAGE rotate: screenshot ok (attempt 1, ink=0.7329 diff=0.4617)

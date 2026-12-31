@@ -2,7 +2,40 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.2 / VBoxTV**，[run 52871220447](https://github.com/MIX77Q/tvbox-ios/actions/runs/52871220447) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.2 build 16，36,040,821 bytes，底部液态玻璃导航 + 直播入口移至「全部站点」+ 搜索当前站点 + 设置页精简合并，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.2-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.2/`（历史版本报告：v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.3 / VBoxTV**，[run 52907765774](https://github.com/MIX77Q/tvbox-ios/actions/runs/52907765774) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与硬/软解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.3 build 17，36,060,158 bytes，libmpv 离屏 FBO + IOSurface + Metal 渲染重构修复真机闪退 + iOS 液态玻璃底部导航（长按胶囊滑动/放大/震动）+ 直播回到顶栏圆形玻璃按钮，显示名 VBoxTV 带应用图标，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.3-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.3/`（历史版本报告：v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+
+## v2.0.3：libmpv 渲染架构重写（离屏 FBO + IOSurface + Metal）· 液态玻璃底部导航长按 · 直播回到顶栏圆钮
+
+### 1. 真机 libmpv 闪退修复：离屏 FBO + Metal 显示（对齐 MarcoMovie 真机方案）
+
+- v2.0.1 仍由 `GLKViewController` 在主线程把 mpv 画到 `CAEAGLLayer` 默认帧缓冲，真机 iOS 27 上起播仍被系统终止；本轮整体改为「GL 只画离屏 FBO，Metal 零拷贝显示」。
+- 新增 `Engine/MPVMetalRenderer.swift`：`MPVMetalVideoView`（`CAMetalLayer` + `CVMetalTextureCache` + 运行时编译 MSL 着色器，按 `scaleX/scaleY` 居中绘制）。
+- `MPVPlayerController` 改为 `UIViewController`（`MPVHostView` 承载）：专用串行 `renderQueue` 独占 `EAGLContext`(ES3)，所有 `mpv_render_*` 只在该队列调用；更新回调合并调度；3 槽轮转离屏 FBO：真机 `CVPixelBuffer`(32BGRA, Metal+OpenGLES 兼容 IOSurface) + `CVOpenGLESTextureCache`（`mode=iosurface`），遇到 `-6683`（如模拟器）自动回退普通 GL 纹理 FBO + `glReadPixels`（`mode=readback`）。
+- 槽位退休机制：FBO 尺寸变化立即分配新槽，旧槽等 Metal 命令缓冲完成后清理；三槽全忙时 `SKIP_RENDERING=1` 跳帧。
+- 宽高比适配：事件线程读取 `dwidth/dheight`（`FILE_LOADED` 与首个 `time-pos`，失败退回 `width/height`），按视频宽高比在 drawable 内等比分配 FBO（640×360 → 1206×678），Metal 四边形居中留黑边；伪横屏布局变化自动重算。
+- 后台门禁：`willResignActive` 排空渲染队列 + `glFinish` + 纹理缓存 flush + 释放上下文；后台期间零 GL/零 Metal；`didBecomeActive` 恢复重绘。
+- 诊断增强：`mpv: metal ready` / `texture cache status` / `zero-copy fbo failed` / `fbo allocated WxH slots=3 mode=…` / `video display WxH -> fbo WxH` / `first frame fbo=… renderer=metal` / 每 5 秒 `pos=Ns mem=…MB`；阶段 `mpv-loaded`、`mpv-first-frame`。解码保持 `videotoolbox-copy` 与 `MPVSafety` 三级自愈。
+
+### 2. 底部液态玻璃导航（iOS 文件 App 风格 + 长按变化）
+
+- 深色半透明胶囊 + 选中页签深色「透镜」胶囊（浅色为白色玻璃片）+ 强调色图标文字，`matchedGeometryEffect` 弹簧滑动。
+- 长按任意页签 0.28s：`Haptics.rigid()` + 选中胶囊液态滑到该页签 + 图标放大 1.22× + 页签放大 1.06×，松手切换到该页签。
+
+### 3. 直播入口回到首页顶栏圆钮
+
+- 顶栏顺序：站点胶囊 / 全部站点网格 / **直播 `play.tv.fill` 圆形玻璃按钮（原刷新钮位置与样式）** / 搜索；移除「全部站点」面板中的直播卡片。
+
+### 4. CI 实测结果（v2.0.3，run 52907765774，15/15 全绿）
+
+| 项目 | 结果 |
+| --- | --- |
+| 模拟器编译检查 | **通过** |
+| 纯逻辑断言 | **142 条全部 PASS，0 FAIL**；门禁 `all assertions passed: 142` |
+| libmpv 探针 | `metal ready pipeline=true cache=true` → `gl context=es3` → `zero-copy fbo failed: -6683` → `fallback to readback` → `fbo allocated 1280x720` → `first frame fbo=1280x720 renderer=metal` → `fbo desired 1206x2622` → `fbo allocated 1206x2622` → `video display 640x360 -> fbo 1206x678` → `fbo allocated 1206x678` → `pos=1s/5s mem=68/113MB` |
+| UI 探针 | 11 页全部 `ALIVE`，截图 **11/11 attempt 1 通过**，0 崩溃报告 |
+| 设备包 | `2.0.3(17)`，36,060,158 bytes；97 framework（含 Libmpv / Python）；未签名 |
+
+报告与截图：`dist/v2.0.3-自检报告.md`、`dist/ui-probe-v2.0.3/`。真机待确认：MKV 播放日志应见 `mode=iosurface` 与 `first frame … renderer=metal`；底部导航深浅色与长按效果；顶栏直播圆钮。
 
 ## v2.0.2：液态玻璃底部导航、直播入口迁移、搜索当前站点、设置页精简
 
