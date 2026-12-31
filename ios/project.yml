@@ -37,23 +37,41 @@ targets:
       # libmpv 0.36（media-kit/libmpv-darwin-build v0.6.0，与 MarcoMovie 相同的 18 个 xcframework）
       # 由 .github/workflows/build-ipa.yml 的 "Fetch libmpv xcframeworks" 步骤下载校验后解压到 ios/Frameworks/
       - framework: Frameworks/Mpv.xcframework
+        embed: false
       - framework: Frameworks/Ass.xcframework
+        embed: false
       - framework: Frameworks/Avcodec.xcframework
+        embed: false
       - framework: Frameworks/Avfilter.xcframework
+        embed: false
       - framework: Frameworks/Avformat.xcframework
+        embed: false
       - framework: Frameworks/Avutil.xcframework
+        embed: false
       - framework: Frameworks/Dav1d.xcframework
+        embed: false
       - framework: Frameworks/Freetype.xcframework
+        embed: false
       - framework: Frameworks/Fribidi.xcframework
+        embed: false
       - framework: Frameworks/Harfbuzz.xcframework
+        embed: false
       - framework: Frameworks/Mbedcrypto.xcframework
+        embed: false
       - framework: Frameworks/Mbedtls.xcframework
+        embed: false
       - framework: Frameworks/Mbedx509.xcframework
+        embed: false
       - framework: Frameworks/Png16.xcframework
+        embed: false
       - framework: Frameworks/Swresample.xcframework
+        embed: false
       - framework: Frameworks/Swscale.xcframework
+        embed: false
       - framework: Frameworks/Uchardet.xcframework
+        embed: false
       - framework: Frameworks/Xml2.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_NAME: TVBox
