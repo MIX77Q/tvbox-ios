@@ -11,7 +11,6 @@ struct HomeView: View {
     @State private var path: [Route] = []
     @State private var showSourceSheet = false
     @State private var showSiteSheet = false
-    @State private var openLiveAfterSiteSheet = false
     @State private var siteFilter = ""
     @State private var alert: AlertMessage?
 
@@ -85,12 +84,7 @@ struct HomeView: View {
                 Alert(title: Text("提示"), message: Text(item.text), dismissButton: .default(Text("好")))
             }
             .sheet(isPresented: $showSourceSheet) { sourceSheet }
-            .sheet(isPresented: $showSiteSheet, onDismiss: {
-                // 「全部站点」里点直播：先收起 sheet，再打开直播全屏页，避免同时呈现冲突
-                guard openLiveAfterSiteSheet else { return }
-                openLiveAfterSiteSheet = false
-                onLive()
-            }) { siteSheet }
+            .sheet(isPresented: $showSiteSheet) { siteSheet }
             .task(id: taskKey) { await prepareAndLoad() }
             .task(id: heroLoopKey) {
                 guard heroItems.count > 1 else { return }
@@ -277,31 +271,33 @@ struct HomeView: View {
     @ViewBuilder
     private var topBar: some View {
         if let entry = store.activeEntry {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     showSourceSheet = true
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(Palette.accent)
                         Text("\(homeSite?.name ?? entry.name) · 首页")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(Palette.text)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundColor(Palette.secondary)
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 12)
                     .frame(height: 44)
                     .glassCapsule()
                 }
                 .buttonStyle(PressScaleButtonStyle(scale: 0.96))
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer(minLength: 4)
-
+                // 直播入口：沿用上一版顶栏刷新圆钮的位置与玻璃圆形样式
                 GlassCircleButton(systemName: "square.grid.2x2.fill") { showSiteSheet = true }
+                GlassCircleButton(systemName: "play.tv.fill") { onLive() }
                 GlassCircleButton(systemName: "magnifyingglass") { onSearch("") }
             }
             .padding(.horizontal, 16)
@@ -499,49 +495,9 @@ struct HomeView: View {
         }
     }
 
-    /// 「全部站点」面板顶部的直播入口（原底部页签与设置里的直播入口合并到这里）。
-    private var liveEntryRow: some View {
-        let count = store.activeConfig?.lives.count ?? 0
-        return Button {
-            Haptics.tap()
-            openLiveAfterSiteSheet = true
-            showSiteSheet = false
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "play.tv.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.accent))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("直播")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Palette.text)
-                    Text(count > 0 ? "\(count) 个直播源 · 进入频道列表" : "当前配置暂无直播源")
-                        .font(.system(size: 11))
-                        .foregroundColor(Palette.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Palette.tertiary)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.98))
-        .cardStyle(radius: 18)
-    }
-
     private var siteSheet: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                liveEntryRow
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
-                    .padding(.bottom, 4)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundColor(Palette.secondary)
                     TextField("筛选站点", text: $siteFilter)

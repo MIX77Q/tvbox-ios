@@ -121,6 +121,8 @@ jobs:
                       let t = Double(frame) / Double(totalFrames)
                       ctx.setFillColor(red: CGFloat(0.10 + 0.55 * t), green: CGFloat(0.22 + 0.25 * t), blue: CGFloat(0.50 - 0.2 * t), alpha: 1)
                       ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                      ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.95)
+                      ctx.fill(CGRect(x: 0, y: CGFloat(height - 30), width: 150, height: 30))
                       ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.92)
                       ctx.fillEllipse(in: CGRect(x: CGFloat(t) * CGFloat(width - 90), y: CGFloat(height) / 2 - 45, width: 90, height: 90))
                   }

@@ -135,6 +135,7 @@ struct PageBackground: View {
 /// 轻触感反馈（页签切换 / 分段选择 / 关键操作）
 enum Haptics {
     static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func rigid() { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
     static func select() { UISelectionFeedbackGenerator().selectionChanged() }
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
 }
@@ -635,7 +636,7 @@ struct CircleActionButton: View {
     }
 }
 
-// MARK: - 底部悬浮导航（iOS 液态玻璃胶囊：首页 / 记录 / 设置；直播已移至首页「全部站点」）
+// MARK: - 底部悬浮导航（iOS 液态玻璃胶囊：首页 / 记录 / 设置；直播入口在首页顶栏圆形按钮）
 
 enum AppTab: String, CaseIterable, Identifiable {
     case home, records, settings
@@ -659,34 +660,38 @@ enum AppTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// iOS 液态玻璃风格底部页签栏（参照 iOS 26 文件 App 的底部栏）：
+/// 半透明深色 / 浅色胶囊 + 细描边；选中页签是一枚浮起的玻璃「透镜」胶囊（深色下为更深的暗底、浅色下为白色玻璃片），
+/// 图标与文字使用强调色；长按任意页签时胶囊会以液态动画滑到该页签并放大图标 + 震动反馈，松手即切换到该页签。
 struct FloatingNavBar: View {
     let current: AppTab
     let onSelect: (AppTab) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var selectionNamespace
+    @State private var pressedTab: AppTab?
+    @State private var longPressedTab: AppTab?
+
+    /// 液态玻璃选中胶囊所在页签：长按另一页签时胶囊先滑过去，松开再真正切换
+    private var pillTab: AppTab { longPressedTab ?? current }
 
     var body: some View {
-        let tones = GlassTones(colorScheme)
         let dark = colorScheme == .dark
         HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
-                tabButton(tab, tones: tones, dark: dark)
+                tabItem(tab, dark: dark)
             }
         }
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .frame(height: 64)
-        // 液态玻璃主体：半透明材质 + 顶部镜面高光 + 底部折射压暗
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(
             Capsule()
                 .fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(dark ? 0.13 : 0.42), location: 0.0),
-                            .init(color: Color.white.opacity(dark ? 0.03 : 0.12), location: 0.42),
-                            .init(color: Color.clear, location: 0.62),
-                            .init(color: Color.black.opacity(dark ? 0.18 : 0.05), location: 1.0)
+                            .init(color: (dark ? Color(hex: 0x2E2F33) : Color.white).opacity(dark ? 0.80 : 0.78), location: 0.0),
+                            .init(color: (dark ? Color(hex: 0x1B1C1F) : Color.white).opacity(dark ? 0.88 : 0.64), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -694,108 +699,121 @@ struct FloatingNavBar: View {
                 )
                 .allowsHitTesting(false)
         )
-        // 液态玻璃边缘：左上强镜面描边 → 中段透明 → 右下回光
         .overlay(
             Capsule()
                 .strokeBorder(
                     LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(dark ? 0.62 : 0.96), location: 0.0),
-                            .init(color: Color.white.opacity(dark ? 0.12 : 0.32), location: 0.34),
-                            .init(color: Color.white.opacity(dark ? 0.16 : 0.42), location: 0.68),
-                            .init(color: Color.white.opacity(dark ? 0.40 : 0.78), location: 1.0)
+                        colors: [
+                            Color.white.opacity(dark ? 0.20 : 0.90),
+                            Color.white.opacity(dark ? 0.05 : 0.35),
+                            Color.white.opacity(dark ? 0.10 : 0.55)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 1
+                    lineWidth: 0.8
                 )
                 .allowsHitTesting(false)
         )
-        // 内层高光细线（玻璃厚度感）
-        .overlay(
-            Capsule()
-                .inset(by: 1.4)
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(dark ? 0.20 : 0.55), Color.clear],
-                        startPoint: .top,
-                        endPoint: .center
-                    ),
-                    lineWidth: 0.6
-                )
-                .allowsHitTesting(false)
-        )
-        .shadow(color: Color.black.opacity(tones.shadow), radius: 18, y: 8)
-        .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 26, y: 6)
+        .shadow(color: Color.black.opacity(dark ? 0.45 : 0.16), radius: 16, y: 8)
     }
 
-    private func tabButton(_ tab: AppTab, tones: GlassTones, dark: Bool) -> some View {
+    private func tabItem(_ tab: AppTab, dark: Bool) -> some View {
         let selected = current == tab
-        return Button {
-            guard !selected else { return }
-            Haptics.select()
-            onSelect(tab)
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: tab.icon(selected: selected))
-                    .font(.system(size: 19, weight: selected ? .semibold : .medium))
-                    .frame(height: 22)
-                    .scaleEffect(selected ? 1.04 : 1.0)
-                Text(tab.title)
-                    .font(.system(size: 10, weight: selected ? .semibold : .regular))
-            }
-            .foregroundColor(selected ? Palette.accent : Palette.secondary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background {
-                if selected {
-                    // 选中态：浮起的液态玻璃胶囊（镜面填充 + 强调色晕染 + 高光描边），在页签间滑动
-                    Capsule()
-                        .fill(
+        let pressed = pressedTab == tab
+        let longPress = longPressedTab == tab
+        let pillHere = pillTab == tab
+        let tint: Color = pillHere
+            ? Palette.accent
+            : (dark ? Color.white.opacity(0.92) : Palette.secondary)
+        return VStack(spacing: 3) {
+            Image(systemName: tab.icon(selected: pillHere))
+                .font(.system(size: 19, weight: selected ? .semibold : .medium))
+                .frame(height: 22)
+                .scaleEffect(longPress ? 1.22 : (pressed ? 1.08 : (selected ? 1.03 : 1.0)))
+            Text(tab.title)
+                .font(.system(size: 10, weight: selected ? .semibold : .medium))
+        }
+        .foregroundColor(tint)
+        .frame(maxWidth: .infinity)
+        .frame(height: 52)
+        .background {
+            if pillHere {
+                // iOS 液态玻璃选中胶囊：深色下是更深的「透镜」暗底 + 顶部高光，浅色下是浮起的白色玻璃片
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: dark
+                                ? [Color(hex: 0x0D0E10).opacity(0.78), Color(hex: 0x08090A).opacity(0.66)]
+                                : [Color.white.opacity(0.98), Color.white.opacity(0.86)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .overlay(
+                        Capsule().fill(
                             LinearGradient(
-                                colors: dark
-                                    ? [Color.white.opacity(0.22), Color.white.opacity(0.06)]
-                                    : [Color.white.opacity(0.88), Color.white.opacity(0.56)],
+                                colors: [Color.white.opacity(dark ? 0.10 : 0.55), Color.clear],
                                 startPoint: .top,
-                                endPoint: .bottom
+                                endPoint: .center
                             )
                         )
-                        .overlay(Capsule().fill(Palette.accent.opacity(dark ? 0.20 : 0.11)))
-                        .overlay(
-                            Capsule().fill(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(dark ? 0.20 : 0.50), Color.clear],
-                                    startPoint: .top,
-                                    endPoint: .center
-                                )
-                            )
-                            .allowsHitTesting(false)
+                        .allowsHitTesting(false)
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(dark ? 0.22 : 0.95),
+                                    Color.white.opacity(dark ? 0.05 : 0.30)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
                         )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(dark ? 0.52 : 0.98),
-                                        Color.white.opacity(dark ? 0.08 : 0.30)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.9
-                            )
-                        )
-                        .shadow(color: Color.black.opacity(tones.shadow * 0.55), radius: 5, y: 2)
-                        .shadow(color: Palette.accent.opacity(dark ? 0.26 : 0.18), radius: 10, y: 3)
-                        .matchedGeometryEffect(id: "liquidTabPill", in: selectionNamespace)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
+                    )
+                    .shadow(color: Color.black.opacity(dark ? 0.35 : 0.10), radius: 5, y: 2)
+                    .matchedGeometryEffect(id: "liquidTabPill", in: selectionNamespace)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+            }
+        }
+        .scaleEffect(longPress ? 1.06 : (pressed ? 0.96 : 1.0))
+        .animation(.spring(response: 0.30, dampingFraction: 0.72), value: longPress)
+        .animation(.easeOut(duration: 0.12), value: pressed)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            select(tab)
+        }
+        .onLongPressGesture(minimumDuration: 0.28, maximumDistance: 28) {
+            if longPressedTab != tab {
+                Haptics.rigid()
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.70)) {
+                    longPressedTab = tab
                 }
             }
-            .contentShape(Rectangle())
+        } onPressingChanged: { pressing in
+            if pressing {
+                pressedTab = tab
+            } else {
+                let wasLong = longPressedTab == tab
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.76)) {
+                    pressedTab = nil
+                    longPressedTab = nil
+                }
+                if wasLong {
+                    select(tab)
+                }
+            }
         }
-        .buttonStyle(PressScaleButtonStyle(scale: 0.93))
         .accessibilityLabel(tab.title)
+    }
+
+    private func select(_ tab: AppTab) {
+        guard tab != current else { return }
+        Haptics.select()
+        onSelect(tab)
     }
 }
 

@@ -181,7 +181,7 @@ struct PlayerView: View {
                 Color.black
 
                 if backend == .mpv, let mpvController = mpvController {
-                    MPVGLHostView(controller: mpvController)
+                    MPVHostView(controller: mpvController)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .ignoresSafeArea()
                 } else {
