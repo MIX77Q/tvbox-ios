@@ -759,7 +759,7 @@ struct FloatingNavBar: View {
                 .opacity(collapsed ? 0 : 1)
                 .scaleEffect(collapsed ? 0.86 : 1)
                 .allowsHitTesting(!collapsed)
-            collapsedPill
+            collapsedPill()
                 .opacity(collapsed ? 1 : 0)
                 .scaleEffect(collapsed ? 1 : 0.55)
                 .allowsHitTesting(collapsed)
