@@ -303,6 +303,7 @@ final class MPVPlayerController: UIViewController {
 
     // 仅 renderQueue 访问
     private var slots: [MPVRenderSlot] = []
+    private var retiredSlotGroups: [[MPVRenderSlot]] = []
     private var slotWidth = 0
     private var slotHeight = 0
     private var desiredWidth = 1280
@@ -510,28 +511,52 @@ final class MPVPlayerController: UIViewController {
     private func allocateSlotsOnQueue(width: Int, height: Int) -> Bool {
         guard width >= 64, height >= 64 else { return false }
         activateGLContext()
-        releaseSlotsOnQueue()
+        guard let created = makeSlotsOnQueue(width: width, height: height) else { return false }
+        // 旧槽位可能仍有 Metal 正在采样：移入待回收组，等其完成回调后（cleanupRetiredSlotsOnQueue）再删 GL 资源
+        retireCurrentSlotsOnQueue()
+        slots = created
+        slotWidth = width
+        slotHeight = height
+        Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=\(slotMode == .iosurface ? "iosurface" : "readback") mem=\(Int(Diag.memoryFootprintMB()))MB")
+        return true
+    }
+
+    private func makeSlotsOnQueue(width: Int, height: Int) -> [MPVRenderSlot]? {
         if slotMode == .auto, let cache = textureCache {
             if let created = allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height) {
-                slots = created
-                slotWidth = width
-                slotHeight = height
                 slotMode = .iosurface
-                Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=iosurface mem=\(Int(Diag.memoryFootprintMB()))MB")
-                return true
+                return created
             }
             // 模拟器等环境不支持 OpenGLES 兼容 IOSurface（-6683）：退回普通 GL 纹理 FBO + glReadPixels 回读
             Diag.log("mpv: iosurface fbo unavailable, fallback to readback")
             slotMode = .readback
         }
-        if let created = allocateReadbackSlotsOnQueue(width: width, height: height) {
-            slots = created
-            slotWidth = width
-            slotHeight = height
-            Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=readback mem=\(Int(Diag.memoryFootprintMB()))MB")
-            return true
+        return allocateReadbackSlotsOnQueue(width: width, height: height)
+    }
+
+    private func retireCurrentSlotsOnQueue() {
+        let old = slots
+        slots.removeAll()
+        guard !old.isEmpty else { return }
+        if old.allSatisfy({ !$0.inUse }) {
+            discardSlots(old)
+        } else {
+            retiredSlotGroups.append(old)
         }
-        return false
+    }
+
+    private func cleanupRetiredSlotsOnQueue() {
+        guard !retiredSlotGroups.isEmpty else { return }
+        activateGLContext()
+        var remaining: [[MPVRenderSlot]] = []
+        for group in retiredSlotGroups {
+            if group.allSatisfy({ !$0.inUse }) {
+                discardSlots(group)
+            } else {
+                remaining.append(group)
+            }
+        }
+        retiredSlotGroups = remaining
     }
 
     /// 零拷贝路径（真机）：CVPixelBuffer（IOSurface，OpenGLES + Metal 兼容）+ CVOpenGLESTextureCache 纹理 + FBO。
@@ -653,6 +678,10 @@ final class MPVPlayerController: UIViewController {
         activateGLContext()
         discardSlots(slots)
         slots.removeAll()
+        for group in retiredSlotGroups {
+            discardSlots(group)
+        }
+        retiredSlotGroups.removeAll()
         slotWidth = 0
         slotHeight = 0
         if let cache = textureCache {
@@ -677,7 +706,6 @@ final class MPVPlayerController: UIViewController {
     private func reallocateSlotsIfNeededOnQueue() {
         let target = fittedFBOSize()
         if !slots.isEmpty, slotWidth == target.width, slotHeight == target.height { return }
-        guard slots.allSatisfy({ !$0.inUse }) else { return }
         _ = allocateSlotsOnQueue(width: target.width, height: target.height)
     }
 
@@ -879,6 +907,7 @@ final class MPVPlayerController: UIViewController {
                 EAGLContext.setCurrent(nil)
             } else {
                 self.slots.removeAll()
+                self.retiredSlotGroups.removeAll()
                 self.textureCache = nil
             }
             self.glContext = nil
@@ -978,8 +1007,7 @@ final class MPVPlayerController: UIViewController {
                 MPVSessionGuard.markStable()
             }
             if !aspectRefreshed, position.isFinite, position >= 0 {
-                aspectRefreshed = true
-                refreshVideoAspectFromEventThread()
+                aspectRefreshed = refreshVideoAspectFromEventThread()
             }
             if position.isFinite, position >= 1 {
                 let bucket = Int(position) / 5
@@ -1039,8 +1067,9 @@ final class MPVPlayerController: UIViewController {
 
     /// 在事件线程读取视频显示尺寸（dwidth/dheight，含宽高比修正；取不到时退回 width/height），
     /// 交给渲染队列按「视频宽高比在 drawable 内等比缩放」重新分配离屏 FBO。
-    private func refreshVideoAspectFromEventThread() {
-        guard let handle = mpv else { return }
+    @discardableResult
+    private func refreshVideoAspectFromEventThread() -> Bool {
+        guard let handle = mpv else { return false }
         var dw: Int64 = 0
         var dh: Int64 = 0
         mpv_get_property(handle, "dwidth", MPV_FORMAT_INT64, &dw)
@@ -1055,17 +1084,19 @@ final class MPVPlayerController: UIViewController {
         }
         let vw = Int(dw)
         let vh = Int(dh)
-        guard vw > 0, vh > 0 else { return }
+        guard vw > 0, vh > 0 else { return false }
         renderQueue.async { [weak self] in
             guard let self else { return }
             if self.videoDisplayWidth == vw, self.videoDisplayHeight == vh { return }
             self.videoDisplayWidth = vw
             self.videoDisplayHeight = vh
+            Diag.log("mpv: video display \(vw)x\(vh) -> fbo \(self.fittedFBOSize().width)x\(self.fittedFBOSize().height)")
             if !self.isBlocked(), self.renderContext != nil {
                 self.reallocateSlotsIfNeededOnQueue()
                 self.renderOnQueue()
             }
         }
+        return true
     }
 
     private func emitState() {
@@ -1220,6 +1251,7 @@ final class MPVPlayerController: UIViewController {
         renderQueue.async { [weak self] in
             guard let self else { return }
             slot.inUse = false
+            self.cleanupRetiredSlotsOnQueue()
             let target = self.fittedFBOSize()
             if self.slotWidth != target.width || self.slotHeight != target.height {
                 self.reallocateSlotsIfNeededOnQueue()
