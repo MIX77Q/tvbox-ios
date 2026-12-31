@@ -324,6 +324,7 @@ final class MPVPlayerController: UIViewController {
     private var firstFrameLogged = false
     private var stableReported = false
     private var lastPosLogBucket = -1
+    private var aspectRefreshed = false
 
     private var isSimulator: Bool { MPVDecodeConfig.isSimulator }
 
@@ -771,6 +772,7 @@ final class MPVPlayerController: UIViewController {
         firstFrameLogged = false
         stableReported = false
         lastPosLogBucket = -1
+        aspectRefreshed = false
         let fields = headers
             .filter { !$0.key.isEmpty && !$0.value.isEmpty && $0.key.lowercased() != "range" }
             .map { "\($0.key): \($0.value)" }
@@ -906,6 +908,7 @@ final class MPVPlayerController: UIViewController {
                 case MPV_EVENT_FILE_LOADED:
                     let duration = self.getDouble("duration")
                     if duration.isFinite, duration > 0 { self.cachedDuration = duration }
+                    self.refreshVideoAspectFromEventThread()
                     let hwdecNow = self.getString("hwdec-current")
                     let videoCodec = self.getString("video-codec")
                     Diag.stage("mpv-loaded")
@@ -974,6 +977,10 @@ final class MPVPlayerController: UIViewController {
                 stableReported = true
                 MPVSessionGuard.markStable()
             }
+            if !aspectRefreshed, position.isFinite, position >= 0 {
+                aspectRefreshed = true
+                refreshVideoAspectFromEventThread()
+            }
             if position.isFinite, position >= 1 {
                 let bucket = Int(position) / 5
                 if bucket != lastPosLogBucket {
@@ -1027,6 +1034,37 @@ final class MPVPlayerController: UIViewController {
             }
         default:
             break
+        }
+    }
+
+    /// 在事件线程读取视频显示尺寸（dwidth/dheight，含宽高比修正；取不到时退回 width/height），
+    /// 交给渲染队列按「视频宽高比在 drawable 内等比缩放」重新分配离屏 FBO。
+    private func refreshVideoAspectFromEventThread() {
+        guard let handle = mpv else { return }
+        var dw: Int64 = 0
+        var dh: Int64 = 0
+        mpv_get_property(handle, "dwidth", MPV_FORMAT_INT64, &dw)
+        mpv_get_property(handle, "dheight", MPV_FORMAT_INT64, &dh)
+        if dw <= 0 || dh <= 0 {
+            var w: Int64 = 0
+            var h: Int64 = 0
+            mpv_get_property(handle, "width", MPV_FORMAT_INT64, &w)
+            mpv_get_property(handle, "height", MPV_FORMAT_INT64, &h)
+            if dw <= 0 { dw = w }
+            if dh <= 0 { dh = h }
+        }
+        let vw = Int(dw)
+        let vh = Int(dh)
+        guard vw > 0, vh > 0 else { return }
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            if self.videoDisplayWidth == vw, self.videoDisplayHeight == vh { return }
+            self.videoDisplayWidth = vw
+            self.videoDisplayHeight = vh
+            if !self.isBlocked(), self.renderContext != nil {
+                self.reallocateSlotsIfNeededOnQueue()
+                self.renderOnQueue()
+            }
         }
     }
 
