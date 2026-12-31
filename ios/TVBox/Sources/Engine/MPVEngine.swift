@@ -307,6 +307,8 @@ final class MPVPlayerController: UIViewController {
     private var slotHeight = 0
     private var desiredWidth = 1280
     private var desiredHeight = 720
+    private var videoDisplayWidth = 0
+    private var videoDisplayHeight = 0
     private var slotMode: SlotMode = .auto
 
     private enum SlotMode {
@@ -493,6 +495,8 @@ final class MPVPlayerController: UIViewController {
         mpv_observe_property(handle, 0, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 0, "paused-for-cache", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 0, "eof-reached", MPV_FORMAT_FLAG)
+        mpv_observe_property(handle, 0, "dwidth", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 0, "dheight", MPV_FORMAT_INT64)
         mpv_set_wakeup_callback(handle, { ctx in
             guard let ctx else { return }
             let controller = Unmanaged<MPVPlayerController>.fromOpaque(ctx).takeUnretainedValue()
@@ -655,11 +659,25 @@ final class MPVPlayerController: UIViewController {
         }
     }
 
+    /// 离屏 FBO 尺寸：mpv 会把画面铺满整个 FBO，因此 FBO 按「视频显示宽高比（dwidth×dheight）在 drawable 内等比缩放」分配，
+    /// 余下的黑边由 Metal 只绘制 FBO 对应大小的四边形实现。
+    private func fittedFBOSize() -> (width: Int, height: Int) {
+        let maxW = max(64, desiredWidth)
+        let maxH = max(64, desiredHeight)
+        let vw = videoDisplayWidth
+        let vh = videoDisplayHeight
+        guard vw > 0, vh > 0 else { return (maxW, maxH) }
+        let scale = min(Double(maxW) / Double(vw), Double(maxH) / Double(vh))
+        let width = min(maxW, max(2, Int((Double(vw) * scale).rounded())))
+        let height = min(maxH, max(2, Int((Double(vh) * scale).rounded())))
+        return (width, height)
+    }
+
     private func reallocateSlotsIfNeededOnQueue() {
-        guard desiredWidth >= 64, desiredHeight >= 64 else { return }
-        if !slots.isEmpty, slotWidth == desiredWidth, slotHeight == desiredHeight { return }
+        let target = fittedFBOSize()
+        if !slots.isEmpty, slotWidth == target.width, slotHeight == target.height { return }
         guard slots.allSatisfy({ !$0.inUse }) else { return }
-        _ = allocateSlotsOnQueue(width: desiredWidth, height: desiredHeight)
+        _ = allocateSlotsOnQueue(width: target.width, height: target.height)
     }
 
     private func updateRequestedDrawableSize() {
@@ -990,6 +1008,23 @@ final class MPVPlayerController: UIViewController {
             if reached {
                 dispatchMain { [weak self] in self?.onEnded?() }
             }
+        case "dwidth", "dheight":
+            guard property.format == MPV_FORMAT_INT64, let data = property.data else { return }
+            let value = Int(data.assumingMemoryBound(to: Int64.self).pointee)
+            renderQueue.async { [weak self] in
+                guard let self else { return }
+                if name == "dwidth" {
+                    if self.videoDisplayWidth == value { return }
+                    self.videoDisplayWidth = value
+                } else {
+                    if self.videoDisplayHeight == value { return }
+                    self.videoDisplayHeight = value
+                }
+                if !self.isBlocked(), self.renderContext != nil {
+                    self.reallocateSlotsIfNeededOnQueue()
+                    self.renderOnQueue()
+                }
+            }
         default:
             break
         }
@@ -1077,10 +1112,12 @@ final class MPVPlayerController: UIViewController {
         slot.inUse = true
         let pixelBuffer = slot.pixelBuffer
         let slotRef = slot
+        let scaleX = Float(slotWidth) / Float(max(desiredWidth, 1))
+        let scaleY = Float(slotHeight) / Float(max(desiredHeight, 1))
         if !firstFrameLogged {
             firstFrameLogged = true
             Diag.stage("mpv-first-frame")
-            Diag.log("mpv: first frame \(slotWidth)x\(slotHeight) renderer=metal slots=\(slots.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
+            Diag.log("mpv: first frame fbo=\(slotWidth)x\(slotHeight) drawable=\(desiredWidth)x\(desiredHeight) renderer=metal slots=\(slots.count) mem=\(Int(Diag.memoryFootprintMB()))MB")
         }
         if isBlocked() {
             slotRef.inUse = false
@@ -1092,7 +1129,7 @@ final class MPVPlayerController: UIViewController {
                 self?.releaseSlotAsync(slotRef)
                 return
             }
-            displayView.display(pixelBuffer: pixelBuffer) { [weak self] in
+            displayView.display(pixelBuffer: pixelBuffer, scaleX: scaleX, scaleY: scaleY) { [weak self] in
                 self?.releaseSlotAsync(slotRef)
             }
         }
@@ -1140,12 +1177,13 @@ final class MPVPlayerController: UIViewController {
         mpv_render_context_report_swap(gl)
     }
 
-    /// Metal 完成一帧后释放槽位；若期间视图尺寸变化，重新分配槽位并补渲染一帧。
+    /// Metal 完成一帧后释放槽位；若期间视图尺寸或视频宽高比变化，重新分配槽位并补渲染一帧。
     private func releaseSlotAsync(_ slot: MPVRenderSlot) {
         renderQueue.async { [weak self] in
             guard let self else { return }
             slot.inUse = false
-            if self.slotWidth != self.desiredWidth || self.slotHeight != self.desiredHeight {
+            let target = self.fittedFBOSize()
+            if self.slotWidth != target.width || self.slotHeight != target.height {
                 self.reallocateSlotsIfNeededOnQueue()
                 if !self.isBlocked(), self.renderContext != nil {
                     self.renderOnQueue()

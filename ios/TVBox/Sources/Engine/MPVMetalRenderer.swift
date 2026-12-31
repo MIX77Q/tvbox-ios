@@ -138,8 +138,9 @@ final class MPVMetalVideoView: UIView {
     }
 
     /// 主线程调用：把一帧 CVPixelBuffer 贴到 Metal 层。
+    /// `scaleX` / `scaleY` 是视频在 drawable 中的占比（0…1），用于按视频宽高比居中留黑边（mpv 会把画面铺满 FBO）。
     /// 无论成功与否都会在 GPU 命令缓冲完成后（或立即失败时）调用 completion，用于释放 FBO 槽位。
-    func display(pixelBuffer: CVPixelBuffer, completion: @escaping () -> Void) {
+    func display(pixelBuffer: CVPixelBuffer, scaleX: Float, scaleY: Float, completion: @escaping () -> Void) {
         guard let commandQueue, let pipeline, let sampler, let textureCache else {
             completion()
             return
@@ -175,11 +176,13 @@ final class MPVMetalVideoView: UIView {
             completion()
             return
         }
+        let sx = max(0.01, min(1, scaleX))
+        let sy = max(0.01, min(1, scaleY))
         var vertices: [Vertex] = [
-            Vertex(x: -1, y: -1, u: 0, v: 1),
-            Vertex(x: 1, y: -1, u: 1, v: 1),
-            Vertex(x: -1, y: 1, u: 0, v: 0),
-            Vertex(x: 1, y: 1, u: 1, v: 0),
+            Vertex(x: -sx, y: -sy, u: 0, v: 1),
+            Vertex(x: sx, y: -sy, u: 1, v: 1),
+            Vertex(x: -sx, y: sy, u: 0, v: 0),
+            Vertex(x: sx, y: sy, u: 1, v: 0),
         ]
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&vertices, length: MemoryLayout<Vertex>.stride * vertices.count, index: 0)
