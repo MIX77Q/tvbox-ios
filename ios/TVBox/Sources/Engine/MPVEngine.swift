@@ -248,14 +248,23 @@ private final class MPVRenderSlot {
     var fbo: GLuint
     var inUse = false
     let zeroCopy: Bool
+    /// 半浮点 FBO（RGBA16F）：10-bit / HDR 源需要高精度 FBO，否则 mpv 会退到 dumb mode（CPU 转换，4K 下极易被系统终止）
+    let halfFloat: Bool
 
-    init(pixelBuffer: CVPixelBuffer, cvTexture: CVOpenGLESTexture?, textureName: GLuint, fbo: GLuint, zeroCopy: Bool) {
+    init(pixelBuffer: CVPixelBuffer, cvTexture: CVOpenGLESTexture?, textureName: GLuint, fbo: GLuint, zeroCopy: Bool, halfFloat: Bool) {
         self.pixelBuffer = pixelBuffer
         self.cvTexture = cvTexture
         self.textureName = textureName
         self.fbo = fbo
         self.zeroCopy = zeroCopy
+        self.halfFloat = halfFloat
     }
+}
+
+/// OpenGL ES 常量（避免依赖不同 SDK 头文件是否导出 ES3 的 RGBA16F / HALF_FLOAT）
+private enum MPVGLFormat {
+    static let rgba16F: GLint = 0x881A
+    static let halfFloat: GLenum = 0x140B
 }
 
 /// 基于 libmpv 的播放控制器（参考 MarcoMovie 的真机稳定方案）：
@@ -440,6 +449,10 @@ final class MPVPlayerController: UIViewController {
         _ = mpv_set_option_string(handle, "vd-queue-max-bytes", "67108864")
         _ = mpv_set_option_string(handle, "vd-queue-max-samples", "4")
         _ = mpv_set_option_string(handle, "network-timeout", "15")
+        // HDR / 10-bit 4K：固定 SDR 输出（Metal 层为 bgra8Unorm）并关闭逐帧峰值直方图，降低 GPU 压力
+        _ = mpv_set_option_string(handle, "tone-mapping", "bt.2390")
+        _ = mpv_set_option_string(handle, "hdr-compute-peak", "no")
+        _ = mpv_set_option_string(handle, "target-trc", "srgb")
 
         let initStatus = mpv_initialize(handle)
         if initStatus < 0 {
@@ -517,7 +530,8 @@ final class MPVPlayerController: UIViewController {
         slots = created
         slotWidth = width
         slotHeight = height
-        Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=\(slotMode == .iosurface ? "iosurface" : "readback") mem=\(Int(Diag.memoryFootprintMB()))MB")
+        let modeName = (slotMode == .iosurface ? "iosurface" : "readback") + ((created.first?.halfFloat ?? false) ? "-f16" : "-bgra")
+        Diag.log("mpv: fbo allocated \(width)x\(height) slots=\(created.count) mode=\(modeName) mem=\(Int(Diag.memoryFootprintMB()))MB")
         return true
     }
 
@@ -560,33 +574,50 @@ final class MPVPlayerController: UIViewController {
     }
 
     /// 零拷贝路径（真机）：CVPixelBuffer（IOSurface，OpenGLES + Metal 兼容）+ CVOpenGLESTextureCache 纹理 + FBO。
+    /// ES3 下优先 RGBA16F 半浮点 FBO（10-bit / HDR 4K 必需）；失败再退回 32BGRA。
     private func allocateZeroCopySlotsOnQueue(cache: CVOpenGLESTextureCache, width: Int, height: Int) -> [MPVRenderSlot]? {
+        let supportsHalfFloat = glContext?.api == .openGLES3
+        if supportsHalfFloat,
+           let created = allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height, halfFloat: true) {
+            return created
+        }
+        if supportsHalfFloat {
+            Diag.log("mpv: zero-copy 16F fbo unavailable, fallback to bgra8")
+        }
+        return allocateZeroCopySlotsOnQueue(cache: cache, width: width, height: height, halfFloat: false)
+    }
+
+    private func allocateZeroCopySlotsOnQueue(cache: CVOpenGLESTextureCache, width: Int, height: Int, halfFloat: Bool) -> [MPVRenderSlot]? {
         let attrs: [CFString: Any] = [
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferOpenGLESCompatibilityKey: true,
             kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
         ]
+        let pixelFormat = halfFloat ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
+        let internalFormat: GLint = halfFloat ? MPVGLFormat.rgba16F : GL_RGBA
+        let textureFormat: GLenum = halfFloat ? GLenum(GL_RGBA) : GLenum(GL_BGRA)
+        let textureType: GLenum = halfFloat ? MPVGLFormat.halfFloat : GLenum(GL_UNSIGNED_BYTE)
         var created: [MPVRenderSlot] = []
         for _ in 0..<MPVRenderSlot.slotCount {
             var pixelBufferOut: CVPixelBuffer?
             let pbStatus = CVPixelBufferCreate(
-                kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBufferOut
+                kCFAllocatorDefault, width, height, pixelFormat, attrs as CFDictionary, &pixelBufferOut
             )
             guard pbStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
-                Diag.log("mpv: zero-copy fbo failed: CVPixelBufferCreate status=\(pbStatus)")
+                Diag.log("mpv: zero-copy fbo failed: CVPixelBufferCreate status=\(pbStatus) halfFloat=\(halfFloat)")
                 discardSlots(created)
                 return nil
             }
             var cvTextureOut: CVOpenGLESTexture?
             let texStatus = CVOpenGLESTextureCacheCreateTextureFromImage(
                 kCFAllocatorDefault, cache, pixelBuffer, nil,
-                GLenum(GL_TEXTURE_2D), GL_RGBA,
+                GLenum(GL_TEXTURE_2D), internalFormat,
                 GLsizei(width), GLsizei(height),
-                GLenum(GL_BGRA), GLenum(GL_UNSIGNED_BYTE),
+                textureFormat, textureType,
                 0, &cvTextureOut
             )
             guard texStatus == kCVReturnSuccess, let cvTexture = cvTextureOut else {
-                Diag.log("mpv: zero-copy fbo failed: CreateTextureFromImage status=\(texStatus)")
+                Diag.log("mpv: zero-copy fbo failed: CreateTextureFromImage status=\(texStatus) halfFloat=\(halfFloat)")
                 discardSlots(created)
                 return nil
             }
@@ -595,28 +626,42 @@ final class MPVPlayerController: UIViewController {
                 discardSlots(created)
                 return nil
             }
-            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: cvTexture, textureName: textureName, fbo: fbo, zeroCopy: true))
+            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: cvTexture, textureName: textureName, fbo: fbo, zeroCopy: true, halfFloat: halfFloat))
         }
         return created
     }
 
     /// 回读路径（模拟器 / 无 OpenGLES 兼容 IOSurface 的环境）：普通 GL 纹理 FBO + Metal 兼容 CVPixelBuffer。
+    /// ES3 下同样优先 RGBA16F + 64RGBAHalf，失败退回 32BGRA。
     private func allocateReadbackSlotsOnQueue(width: Int, height: Int) -> [MPVRenderSlot]? {
+        let supportsHalfFloat = glContext?.api == .openGLES3
+        if supportsHalfFloat,
+           let created = allocateReadbackSlotsOnQueue(width: width, height: height, halfFloat: true) {
+            return created
+        }
+        if supportsHalfFloat {
+            Diag.log("mpv: readback 16F fbo unavailable, fallback to bgra8")
+        }
+        return allocateReadbackSlotsOnQueue(width: width, height: height, halfFloat: false)
+    }
+
+    private func allocateReadbackSlotsOnQueue(width: Int, height: Int, halfFloat: Bool) -> [MPVRenderSlot]? {
         let attrs: [CFString: Any] = [
             kCVPixelBufferMetalCompatibilityKey: true,
             kCVPixelBufferIOSurfacePropertiesKey: [String: Any]()
         ]
+        let pixelFormat = halfFloat ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
         var created: [MPVRenderSlot] = []
         for _ in 0..<MPVRenderSlot.slotCount {
             var pixelBufferOut: CVPixelBuffer?
             var pbStatus = CVPixelBufferCreate(
-                kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBufferOut
+                kCFAllocatorDefault, width, height, pixelFormat, attrs as CFDictionary, &pixelBufferOut
             )
             if pbStatus != kCVReturnSuccess || pixelBufferOut == nil {
-                pbStatus = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pixelBufferOut)
+                pbStatus = CVPixelBufferCreate(kCFAllocatorDefault, width, height, pixelFormat, nil, &pixelBufferOut)
             }
             guard pbStatus == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
-                Diag.log("mpv: readback fbo failed: CVPixelBufferCreate status=\(pbStatus)")
+                Diag.log("mpv: readback fbo failed: CVPixelBufferCreate status=\(pbStatus) halfFloat=\(halfFloat)")
                 discardSlots(created)
                 return nil
             }
@@ -627,10 +672,17 @@ final class MPVPlayerController: UIViewController {
             glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_MAG_FILTER), GL_LINEAR)
             glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_S), GL_CLAMP_TO_EDGE)
             glTexParameteri(GLenum(GL_TEXTURE_2D), GLenum(GL_TEXTURE_WRAP_T), GL_CLAMP_TO_EDGE)
-            glTexImage2D(
-                GLenum(GL_TEXTURE_2D), 0, GL_RGBA, GLsizei(width), GLsizei(height), 0,
-                GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil
-            )
+            if halfFloat {
+                glTexImage2D(
+                    GLenum(GL_TEXTURE_2D), 0, MPVGLFormat.rgba16F, GLsizei(width), GLsizei(height), 0,
+                    GLenum(GL_RGBA), MPVGLFormat.halfFloat, nil
+                )
+            } else {
+                glTexImage2D(
+                    GLenum(GL_TEXTURE_2D), 0, GL_RGBA, GLsizei(width), GLsizei(height), 0,
+                    GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), nil
+                )
+            }
             glBindTexture(GLenum(GL_TEXTURE_2D), 0)
             guard texture != 0, let fbo = makeFramebufferOnQueue(textureName: texture) else {
                 if texture != 0 {
@@ -640,7 +692,7 @@ final class MPVPlayerController: UIViewController {
                 discardSlots(created)
                 return nil
             }
-            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: nil, textureName: texture, fbo: fbo, zeroCopy: false))
+            created.append(MPVRenderSlot(pixelBuffer: pixelBuffer, cvTexture: nil, textureName: texture, fbo: fbo, zeroCopy: false, halfFloat: halfFloat))
         }
         return created
     }
@@ -940,8 +992,10 @@ final class MPVPlayerController: UIViewController {
                     self.refreshVideoAspectFromEventThread()
                     let hwdecNow = self.getString("hwdec-current")
                     let videoCodec = self.getString("video-codec")
+                    let pixelFormat = self.getString("video-params/pixelformat")
+                    let primaries = self.getString("video-params/primaries")
                     Diag.stage("mpv-loaded")
-                    Diag.log("mpv: stream opened dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) hwdec-current=\(hwdecNow.isEmpty ? "?" : hwdecNow) video=\(videoCodec.isEmpty ? "?" : videoCodec) mem=\(Int(Diag.memoryFootprintMB()))MB")
+                    Diag.log("mpv: stream opened dur=\(String(format: "%.1f", duration.isFinite ? duration : 0)) hwdec-current=\(hwdecNow.isEmpty ? "?" : hwdecNow) video=\(videoCodec.isEmpty ? "?" : videoCodec) pix=\(pixelFormat.isEmpty ? "?" : pixelFormat) primaries=\(primaries.isEmpty ? "?" : primaries) mem=\(Int(Diag.memoryFootprintMB()))MB")
                     self.dispatchMain { [weak self] in
                         guard let self else { return }
                         let dur = duration > 0 ? duration : self.cachedDuration
@@ -1159,7 +1213,7 @@ final class MPVPlayerController: UIViewController {
             skipFrameOnQueue(gl)
             return
         }
-        var fbo = mpv_opengl_fbo(fbo: Int32(slot.fbo), w: Int32(slotWidth), h: Int32(slotHeight), internal_format: 0)
+        var fbo = mpv_opengl_fbo(fbo: Int32(slot.fbo), w: Int32(slotWidth), h: Int32(slotHeight), internal_format: slot.halfFloat ? MPVGLFormat.rgba16F : 0)
         var flip: CInt = 0
         var renderStatus: Int32 = 0
         withUnsafeMutablePointer(to: &fbo) { fboPointer in
@@ -1209,19 +1263,22 @@ final class MPVPlayerController: UIViewController {
         let width = slotWidth
         let height = slotHeight
         guard width > 0, height > 0, slot.fbo != 0 else { return }
-        let tightRow = width * 4
+        let halfFloat = slot.halfFloat
+        let tightRow = width * (halfFloat ? 8 : 4)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(slot.pixelBuffer)
         CVPixelBufferLockBaseAddress(slot.pixelBuffer, [])
         defer { CVPixelBufferUnlockBaseAddress(slot.pixelBuffer, []) }
         guard let base = CVPixelBufferGetBaseAddress(slot.pixelBuffer) else { return }
+        let readFormat: GLenum = halfFloat ? GLenum(GL_RGBA) : GLenum(GL_BGRA)
+        let readType: GLenum = halfFloat ? MPVGLFormat.halfFloat : GLenum(GL_UNSIGNED_BYTE)
         glBindFramebuffer(GLenum(GL_FRAMEBUFFER), slot.fbo)
         glPixelStorei(GLenum(GL_PACK_ALIGNMENT), 4)
         if bytesPerRow == tightRow {
-            glReadPixels(0, 0, GLsizei(width), GLsizei(height), GLenum(GL_BGRA), GLenum(GL_UNSIGNED_BYTE), base)
+            glReadPixels(0, 0, GLsizei(width), GLsizei(height), readFormat, readType, base)
         } else {
             let scratch = UnsafeMutableRawPointer.allocate(byteCount: tightRow * height, alignment: 16)
             defer { scratch.deallocate() }
-            glReadPixels(0, 0, GLsizei(width), GLsizei(height), GLenum(GL_BGRA), GLenum(GL_UNSIGNED_BYTE), scratch)
+            glReadPixels(0, 0, GLsizei(width), GLsizei(height), readFormat, readType, scratch)
             let source = scratch.assumingMemoryBound(to: UInt8.self)
             let destination = base.assumingMemoryBound(to: UInt8.self)
             for row in 0..<height {

@@ -12,6 +12,7 @@ struct HomeView: View {
     @State private var showSourceSheet = false
     @State private var showSiteSheet = false
     @State private var siteFilter = ""
+    @State private var navCollapsed = false
     @State private var alert: AlertMessage?
 
     @State private var homeSiteKey: String?
@@ -74,7 +75,7 @@ struct HomeView: View {
                 topBar
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .home, onSelect: onSelectTab)
+                FloatingNavBar(current: .home, collapsed: navCollapsed, onExpand: { navCollapsed = false }, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -149,6 +150,7 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             .refreshable { await refreshAll() }
+            .tracksNavCollapse($navCollapsed)
         }
     }
 

@@ -24,6 +24,7 @@ func weekdayLabels(_ days: [Int]) -> String {
 struct FollowingPanel: View {
     @EnvironmentObject private var store: AppStore
     var onOpenSettings: () -> Void = {}
+    var navCollapsed: Binding<Bool> = .constant(false)
     var onOpen: (Route) -> Void = { _ in }
 
     @State private var selectedDay: Int? = nil
@@ -176,6 +177,7 @@ struct FollowingPanel: View {
                 .padding(.top, 8)
                 .padding(.bottom, 16)
             }
+            .tracksNavCollapse(navCollapsed)
         }
     }
 

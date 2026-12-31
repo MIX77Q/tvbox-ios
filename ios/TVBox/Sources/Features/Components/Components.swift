@@ -663,8 +663,56 @@ enum AppTab: String, CaseIterable, Identifiable {
 /// iOS 液态玻璃风格底部页签栏（参照 iOS 26 文件 App 的底部栏）：
 /// 半透明深色 / 浅色胶囊 + 细描边；选中页签是一枚浮起的玻璃「透镜」胶囊（深色下为更深的暗底、浅色下为白色玻璃片），
 /// 图标与文字使用强调色；长按任意页签时胶囊会以液态动画滑到该页签并放大图标 + 震动反馈，松手即切换到该页签。
+/// 滚动联动：向下滚动收起底部导航为小胶囊，向上滚回或回到顶部时展开（参考 X / iOS 26 悬浮收缩底部栏）。
+private struct NavCollapseOnScrollModifier: ViewModifier {
+    @Binding var collapsed: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { oldValue, newValue in
+                handle(old: oldValue, new: newValue)
+            }
+        } else {
+            content
+        }
+    }
+
+    private func handle(old: CGFloat, new: CGFloat) {
+        let delta = new - old
+        if new <= 24 {
+            set(false)
+            return
+        }
+        if delta > 6, new > 48 {
+            set(true)
+        } else if delta < -6 {
+            set(false)
+        }
+    }
+
+    private func set(_ value: Bool) {
+        guard collapsed != value else { return }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+            collapsed = value
+        }
+    }
+}
+
+extension View {
+    /// 纵向 ScrollView 挂上后，向下滚动自动收起底部液态导航，向上滚动 / 回到顶部自动展开。
+    func tracksNavCollapse(_ collapsed: Binding<Bool>) -> some View {
+        modifier(NavCollapseOnScrollModifier(collapsed: collapsed))
+    }
+}
+
 struct FloatingNavBar: View {
     let current: AppTab
+    /// 收起态：只保留当前页签图标的小胶囊（点击或向上滚动时展开）
+    var collapsed: Bool = false
+    var onExpand: (() -> Void)? = nil
     let onSelect: (AppTab) -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var selectionNamespace
@@ -676,46 +724,86 @@ struct FloatingNavBar: View {
 
     var body: some View {
         let dark = colorScheme == .dark
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases) { tab in
-                tabItem(tab, dark: dark)
-            }
+        ZStack {
+            expandedBar(dark: dark)
+                .opacity(collapsed ? 0 : 1)
+                .scaleEffect(collapsed ? 0.86 : 1)
+                .allowsHitTesting(!collapsed)
+            collapsedPill(dark: dark)
+                .opacity(collapsed ? 1 : 0)
+                .scaleEffect(collapsed ? 1 : 0.55)
+                .allowsHitTesting(collapsed)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
         .frame(height: 64)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        stops: [
-                            .init(color: (dark ? Color(hex: 0x2E2F33) : Color.white).opacity(dark ? 0.80 : 0.78), location: 0.0),
-                            .init(color: (dark ? Color(hex: 0x1B1C1F) : Color.white).opacity(dark ? 0.88 : 0.64), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+        .animation(.spring(response: 0.36, dampingFraction: 0.80), value: collapsed)
+    }
+
+    private func expandedBar(dark: Bool) -> some View {
+        glassShell(dark: dark) {
+            HStack(spacing: 0) {
+                ForEach(AppTab.allCases) { tab in
+                    tabItem(tab, dark: dark)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .frame(height: 64)
+        }
+    }
+
+    private func collapsedPill(dark: Bool) -> some View {
+        let tab = pillTab
+        return glassShell(dark: dark) {
+            Button {
+                Haptics.tap()
+                onExpand?()
+            } label: {
+                Image(systemName: tab.icon(selected: true))
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(Palette.accent)
+                    .frame(width: 58, height: 56)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(PressScaleButtonStyle(scale: 0.92))
+            .accessibilityLabel("\(tab.title)，展开底部导航")
+        }
+    }
+
+    private func glassShell<Content: View>(dark: Bool, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: (dark ? Color(hex: 0x2E2F33) : Color.white).opacity(dark ? 0.80 : 0.78), location: 0.0),
+                                .init(color: (dark ? Color(hex: 0x1B1C1F) : Color.white).opacity(dark ? 0.88 : 0.64), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
-                .allowsHitTesting(false)
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(dark ? 0.20 : 0.90),
-                            Color.white.opacity(dark ? 0.05 : 0.35),
-                            Color.white.opacity(dark ? 0.10 : 0.55)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.8
-                )
-                .allowsHitTesting(false)
-        )
-        .shadow(color: Color.black.opacity(dark ? 0.45 : 0.16), radius: 16, y: 8)
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(dark ? 0.20 : 0.90),
+                                Color.white.opacity(dark ? 0.05 : 0.35),
+                                Color.white.opacity(dark ? 0.10 : 0.55)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: Color.black.opacity(dark ? 0.45 : 0.16), radius: 16, y: 8)
     }
 
     private func tabItem(_ tab: AppTab, dark: Bool) -> some View {

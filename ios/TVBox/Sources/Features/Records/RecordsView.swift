@@ -15,6 +15,7 @@ struct RecordsView: View {
     @State private var selectedHistory: Set<String> = []
     @State private var selectedFavorites: Set<String> = []
     @State private var alertState: AlertState?
+    @State private var navCollapsed = false
 
     private var favoriteColumns: [GridItem] {
         let count = max(2, min(3, settings.collectColumns))
@@ -50,7 +51,7 @@ struct RecordsView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .records, onSelect: onSelectTab)
+                FloatingNavBar(current: .records, collapsed: navCollapsed, onExpand: { navCollapsed = false }, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
@@ -113,7 +114,7 @@ struct RecordsView: View {
         case 1:
             favoritesContent
         default:
-            FollowingPanel(onOpenSettings: onOpenSettings, onOpen: { route in
+            FollowingPanel(onOpenSettings: onOpenSettings, navCollapsed: $navCollapsed, onOpen: { route in
                 path.append(route)
             })
         }
@@ -143,6 +144,7 @@ struct RecordsView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 16)
             }
+            .tracksNavCollapse($navCollapsed)
         }
     }
 
@@ -262,6 +264,7 @@ struct RecordsView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 16)
             }
+            .tracksNavCollapse($navCollapsed)
         }
     }
 

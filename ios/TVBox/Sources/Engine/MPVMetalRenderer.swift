@@ -152,8 +152,11 @@ final class MPVMetalVideoView: UIView {
             return
         }
         var cvTextureOut: CVMetalTexture?
+        // 半浮点 FBO（RGBA16F，kCVPixelFormatType_64RGBAHalf）用于 10-bit / HDR 源，保持高精度不发生 dumb mode
+        let bufferFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        let metalFormat: MTLPixelFormat = bufferFormat == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
         let texStatus = CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault, textureCache, pixelBuffer, nil, .bgra8Unorm, width, height, 0, &cvTextureOut
+            kCFAllocatorDefault, textureCache, pixelBuffer, nil, metalFormat, width, height, 0, &cvTextureOut
         )
         guard texStatus == kCVReturnSuccess,
               let cvTexture = cvTextureOut,

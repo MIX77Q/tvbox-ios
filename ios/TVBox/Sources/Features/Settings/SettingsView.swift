@@ -75,6 +75,7 @@ private struct InfoCard: View {
 
 struct SettingsView: View {
     var onSelectTab: (AppTab) -> Void = { _ in }
+    @State private var navCollapsed = false
 
     private var appVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.2"
@@ -104,9 +105,10 @@ struct SettingsView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
                 }
+                .tracksNavCollapse($navCollapsed)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                FloatingNavBar(current: .settings, onSelect: onSelectTab)
+                FloatingNavBar(current: .settings, collapsed: navCollapsed, onExpand: { navCollapsed = false }, onSelect: onSelectTab)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
             }
