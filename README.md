@@ -2,7 +2,18 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v2.0.5 / VBoxTV**，[run 52987167852](https://github.com/MIX77Q/tvbox-ios/actions/runs/52987167852) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v2.0.5 build 19，36,076,718 bytes，libmpv 去 OpenGL ES 化：软件渲染写入 CVPixelBuffer + Metal 显示 + 立体声输出 + 更严缓存上限；整体液态玻璃 UI 与透镜底部导航，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v2.0.5-自检报告.md`，逐页截图在 `dist/ui-probe-v2.0.5/`（历史版本报告：v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v3.0.0 / VBoxTV**，[run 53056735693](https://github.com/MIX77Q/tvbox-ios/actions/runs/53056735693) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 0.36 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v3.0.0 build 20，29,378,517 bytes，libmpv 引擎基于 MarcoMovie 原生桥接全新重构：libmpv 0.36 + GLES3 离屏 16F FBO/IOSurface 环形 4 槽 + Metal 零拷贝 + `videotoolbox` 零拷贝硬解，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v3.0.0-自检报告.md`，逐页截图在 `dist/ui-probe-v3.0.0/`（历史版本报告：v2.0.5 / v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留） · **许可**：GPL-3.0（见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
+
+## v3.0.0：以 MarcoMovie 为基座全新重构 libmpv 引擎（libmpv 0.36 + GLES3 16F FBO/IOSurface + Metal）
+
+- 播放内核换成 MarcoMovie（`Pilipala9919/MarcoMovie`，GPL-3.0）的原生桥接 `MMMpvNativeBridge`（Objective-C++）与 media-kit `libmpv-darwin-build v0.6.0`（libmpv 0.36.0 / API 2.1），移除 MPVKit（mpv 0.42）与 v2.0.5 的 Swift 软件渲染器。
+- 渲染：专用串行队列独占 OpenGL ES 3 上下文，4 槽轮转 IOSurface 离屏 FBO（ES3 优先 RGBA16F 半浮点，失败退 32BGRA），Metal `CVMetalTextureCache` 零拷贝贴到 `CAMetalLayer`；硬解 `videotoolbox` 零拷贝；`ao=audiounit`；`sub-font-provider=none` 关闭 libass 字体扫描。
+- 前后台：`willResignActive` 同步排空渲染队列 + `glFinish` + 关闭 GL 上下文访问；`didBecomeActive` 恢复。销毁顺序与 MarcoMovie 一致（幂等 destroy → 等事件线程 → 渲染队列 free → terminate）。
+- 模拟器回退：桥接层新增 `allocateReadbackFramebuffersOnRenderQueueWidth:height:`，`CVOpenGLESTextureCache` 返回 -6683 时改用 RGBA8 GL 纹理 FBO + `glReadPixels` 回读；真机保持零拷贝。
+- Swift 控制器 `MPVPlayerController` 重写为桥接适配层（Metal 帧展示、事件映射、日志、回调、控制命令）；`MPVSafety` 降级语义更新（0 = VideoToolbox 零拷贝硬解 + GLES3/Metal；1 = 仅软解；2 = 停用 libmpv）。
+- 构建：`project.yml` 去掉 SPM；18 个 xcframework 只链接（`embed: false`），由构建后脚本 `Embed libmpv Frameworks` 按 SDK 切片拷入 `App/Frameworks`（绕过 Xcode `bitcode_strip` 在 v0.6.0 旧式二进制上的报错）；CI 新增 "Fetch libmpv xcframeworks" 步骤（SHA-256 校验），timeout 50 → 75 分钟。
+- 许可：新增 `LICENSE`（GPL-3.0）与 `THIRD_PARTY_NOTICES.md`（MarcoMovie 归属与本地修改说明）。
+- CI：run 53056735693 15/15 全绿；142 条断言全过；`SELFTEST mpv = api=2.1 version=mpv 0.36.0`；11 页探针首次通过；模拟器实测 `renderer=gles-fbo-metal`、`stream opened`、`first frame`、`pos=5s mem=139MB`。
 
 ## v2.0.5：libmpv 去 OpenGL ES 化（软件渲染 + Metal）· 整体液态玻璃 UI
 

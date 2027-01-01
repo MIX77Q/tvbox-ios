@@ -1,0 +1,29 @@
+[tvbox_py] start: home=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/python
+[tvbox_py] start: site-packages=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/python/lib/python3.13/site-packages
+[tvbox_py] start: PyConfig_InitPythonConfig
+[tvbox_py] start: PyConfig_SetBytesString(home)
+[tvbox_py] start: Py_InitializeFromConfig
+[tvbox_py] start: interpreter ready
+[tvbox_py] start: sys.path updated
+[tvbox_py] start: PyRun_SimpleString done
+[tvbox_py] start: tvbox_bridge imported
+[tvbox_py] start: ok (GIL released)
+[tvbox_py] call tvbox_init
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=home
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=category
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+[tvbox_py] call tvbox_run action=search
+com.example.tvbox: 35981

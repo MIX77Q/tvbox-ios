@@ -1,0 +1,65 @@
+[12-31 23:54:55] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:55:33] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:55:44] selftest: probe=- logicFailed=0 python=true
+[12-31 23:56:13] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:56:33] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:56:34] stage: probe
+[12-31 23:56:34] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 23:56:35] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 23:56:35] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 23:56:35] engine: avplayer reason=avplayer 4k=false mem=36MB
+[12-31 23:56:35] stage: starting
+[12-31 23:56:36] stage: ready
+[12-31 23:56:36] item ready dur=6.0 mem=41MB
+[12-31 23:57:06] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:57:06] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=41MB ts=12-31 23:56:36
+[12-31 23:57:07] stage: probe
+[12-31 23:57:07] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=auto
+[12-31 23:57:08] box probe: container=mp4 brand=mp42 video=avc1 640x360 size=131809 moov=head problem=none
+[12-31 23:57:08] probe: avc1 640x360 24.0fps audio=? dur=6s problem=none
+[12-31 23:57:08] engine: avplayer reason=avplayer 4k=false mem=38MB
+[12-31 23:57:08] stage: starting
+[12-31 23:57:08] stage: ready
+[12-31 23:57:08] item ready dur=6.0 mem=42MB
+[12-31 23:57:32] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:57:32] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=ready mem=42MB ts=12-31 23:57:08
+[12-31 23:57:33] stage: probe
+[12-31 23:57:33] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpv
+[12-31 23:57:33] engine: forced mpv safety=0
+[12-31 23:57:33] stage: mpv-start
+[12-31 23:57:33] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 kind=mpv hwdec=no safety=0 reason=forced-mpv startAt=- headers= fallback=false mem=19MB
+[12-31 23:57:36] mpv: metal ready pipeline=true cache=true
+[12-31 23:57:36] mpv: bridge ready renderer=gles-fbo-metal halfFloat=false size=1206x2622 mem=20MB
+[12-31 23:57:36] mpv: init decode=hardware hwdec=no safety=0 renderer=gles-fbo-metal cache=256MiB
+[12-31 23:57:36] stage: mpv-loaded
+[12-31 23:57:37] mpv: stream opened dur=6.0 hwdec-current=no video=h264 ((null)) pix=yuv420p primaries=bt.709 halfFloat=false mem=60MB
+[12-31 23:57:37] mpv: file loaded kind=mpv dur=6.0 mem=60MB
+[12-31 23:57:38] mpv: pos=1s mem=77MB
+[12-31 23:57:39] stage: mpv-first-frame
+[12-31 23:57:39] mpv: first frame target=1206x2622 renderer=gl-metal halfFloat=false mem=83MB
+[12-31 23:57:42] mpv: pos=5s mem=139MB
+[12-31 23:58:04] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:58:04] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-first-frame mem=83MB ts=12-31 23:57:39
+[12-31 23:58:05] stage: probe
+[12-31 23:58:05] play start: file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 headers= episode=第 1 集 · 4K speed=1.0 forced=mpvSoft
+[12-31 23:58:05] engine: forced mpvSoft safety=0
+[12-31 23:58:05] stage: mpv-start
+[12-31 23:58:05] engine: mpv start file:///Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/71CCF7F5-C805-4FEA-A0F3-FA9AA4A757D6/TVBox.app/probe.mp4 kind=mpvSoft hwdec=no safety=0 reason=forced-mpvSoft startAt=- headers= fallback=false mem=19MB
+[12-31 23:58:05] mpv: metal ready pipeline=true cache=true
+[12-31 23:58:05] mpv: bridge ready renderer=gles-fbo-metal halfFloat=false size=1206x2622 mem=20MB
+[12-31 23:58:05] mpv: init decode=software hwdec=no safety=0 renderer=gles-fbo-metal cache=256MiB
+[12-31 23:58:06] stage: mpv-loaded
+[12-31 23:58:06] mpv: stream opened dur=6.0 hwdec-current=no video=h264 ((null)) pix=yuv420p primaries=bt.709 halfFloat=false mem=62MB
+[12-31 23:58:06] mpv: file loaded kind=mpvSoft dur=6.0 mem=63MB
+[12-31 23:58:07] mpv: pos=1s mem=81MB
+[12-31 23:58:07] stage: mpv-first-frame
+[12-31 23:58:07] mpv: first frame target=1206x2622 renderer=gl-metal halfFloat=false mem=80MB
+[12-31 23:58:11] mpv: pos=5s mem=142MB
+[12-31 23:58:36] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:58:36] previous run ended without clean backgrounding (无崩溃信号；正常强退可忽略，否则可能是 jetsam/watchdog): stage=mpv-first-frame mem=80MB ts=12-31 23:58:07
+[12-31 23:58:53] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:59:09] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:59:26] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:59:44] ===== launch v3.0.0(20) machine=x86_64 iOS=Version 18.5 (Build 22F77) hdrEligible=false =====
+[12-31 23:59:47] orientation: request mask=8 allowedLandscape=true from=1
+[12-31 23:59:49] orientation: request mask=2 allowedLandscape=false from=3
