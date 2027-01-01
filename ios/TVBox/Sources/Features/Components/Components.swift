@@ -5,32 +5,37 @@ import ImageIO
 // MARK: - 调色板（浅色 / 深色自适应，深色模式使用更深的底色与更克制的玻璃高光）
 
 enum Palette {
-    /// 半透明底色：让根容器的 `AppBackdrop` 渐变光斑透上来，页面整体呈现玻璃质感
+    /// 页面画布（不透明）：浅色 Apple 分组灰 #F2F2F7，深色影院黑曜石 #0B0C10
+    static let canvas = Color.adaptive(light: 0xF2F2F7, dark: 0x0B0C10)
+    /// 半透明底色：让根容器的 `AppBackdrop` 环境光斑隐约透出
     static let bg = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x06080D).withAlphaComponent(0.24)
-            : UIColor(hex: 0xF3F5FA).withAlphaComponent(0.32)
+            ? UIColor(hex: 0x0B0C10).withAlphaComponent(0.72)
+            : UIColor(hex: 0xF2F2F7).withAlphaComponent(0.74)
     })
-    /// 卡片 / 胶囊的玻璃填充色（半透明，叠加在材质或背景上）
+    /// 卡片 / 胶囊的填充色（浅色纯白，深色黑曜石表面）
     static let card = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x1A1F2A).withAlphaComponent(0.44)
-            : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.36)
+            ? UIColor(hex: 0x161820).withAlphaComponent(0.78)
+            : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.82)
     })
     static let cardHi = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0x2A3140).withAlphaComponent(0.58)
-            : UIColor(hex: 0xE8EBF1).withAlphaComponent(0.50)
+            ? UIColor(hex: 0x1E212B).withAlphaComponent(0.86)
+            : UIColor(hex: 0xFAFAFD).withAlphaComponent(0.88)
     })
-    static let text = Color.adaptive(light: 0x14161B, dark: 0xF4F5F8)
-    static let secondary = Color.adaptive(light: 0x6B7280, dark: 0xA2AABA)
-    static let tertiary = Color.adaptive(light: 0x9CA3AF, dark: 0x75808F)
-    static let danger = Color.adaptive(light: 0xE5484D, dark: 0xFF6B70)
+    static let text = Color.adaptive(light: 0x121316, dark: 0xF5F6FA)
+    static let secondary = Color.adaptive(light: 0x5C616B, dark: 0x9EA4B3)
+    static let tertiary = Color.adaptive(light: 0x8A909B, dark: 0x6C7382)
+    static let danger = Color.adaptive(light: 0xD92D20, dark: 0xFF453A)
+    /// 评分 / 编辑推荐用的影院金
+    static let gold = Color.adaptive(light: 0xC9870B, dark: 0xF9C447)
     static var accent: Color { Color(hex: AppSettings.storedAccentHex) }
+    /// 发丝级描边：浅色黑 8%，深色白 14%
     static let stroke = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(hex: 0xFFFFFF).withAlphaComponent(0.12)
-            : UIColor(hex: 0xFFFFFF).withAlphaComponent(0.55)
+            ? UIColor(hex: 0xFFFFFF).withAlphaComponent(0.14)
+            : UIColor(hex: 0x000000).withAlphaComponent(0.08)
     })
 }
 
@@ -47,29 +52,29 @@ struct GlassTones {
 
     init(_ scheme: ColorScheme) {
         if scheme == .dark {
-            sheenTop = 0.18
+            sheenTop = 0.10
             sheenBottom = 0.0
-            strokeTop = 0.42
-            strokeBottom = 0.07
-            shadow = 0.56
-            cardHighlightTop = 0.12
-            cardHighlightBottom = 0.02
-            accentGlow = 0.22
+            strokeTop = 0.28
+            strokeBottom = 0.05
+            shadow = 0.48
+            cardHighlightTop = 0.06
+            cardHighlightBottom = 0.01
+            accentGlow = 0.10
         } else {
-            sheenTop = 0.46
+            sheenTop = 0.36
             sheenBottom = 0.0
-            strokeTop = 0.96
+            strokeTop = 0.95
             strokeBottom = 0.30
-            shadow = 0.20
-            cardHighlightTop = 0.34
-            cardHighlightBottom = 0.04
-            accentGlow = 0.16
+            shadow = 0.12
+            cardHighlightTop = 0.15
+            cardHighlightBottom = 0.02
+            accentGlow = 0.06
         }
     }
 }
 
-/// 全 App 背景：柔和渐变 + 低开销的径向光斑（用 RadialGradient 代替大面积 blur，滚动与切页更跟手）。
-/// 光斑颜色更饱满，让上层液态玻璃材质透出流动的色彩。
+/// 全 App 背景：Apple 分组画布（浅色 #F2F2F7 / 深色黑曜石 #0B0C10）+ 克制的环境光晕，
+/// 不再使用大面积高饱和彩色光斑；玻璃材质在其上呈现通透、干净的质感。
 struct AppBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -77,8 +82,8 @@ struct AppBackdrop: View {
         ZStack {
             LinearGradient(
                 colors: colorScheme == .dark
-                    ? [Color(hex: 0x04060B), Color(hex: 0x0A0F1E), Color(hex: 0x050609)]
-                    : [Color(hex: 0xE8EFFC), Color(hex: 0xF7F0FB), Color(hex: 0xEAF6F4)],
+                    ? [Color(hex: 0x0B0C10), Color(hex: 0x0D1018), Color(hex: 0x08090D)]
+                    : [Color(hex: 0xF2F2F7), Color(hex: 0xF1F3F9), Color(hex: 0xEEF1F6)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -88,38 +93,31 @@ struct AppBackdrop: View {
                 let dark = colorScheme == .dark
                 ZStack {
                     RadialGradient(
-                        colors: [Color(hex: 0x4F86FF).opacity(dark ? 0.42 : 0.48), Color(hex: 0x4F86FF).opacity(0)],
+                        colors: [Color(hex: 0x2F6BFF).opacity(dark ? 0.26 : 0.20), Color(hex: 0x2F6BFF).opacity(0)],
+                        center: .center, startRadius: 0, endRadius: 320
+                    )
+                    .frame(width: 680, height: 680)
+                    .position(x: w * 0.08, y: h * 0.08)
+
+                    RadialGradient(
+                        colors: [Color(hex: 0x6A4DFF).opacity(dark ? 0.16 : 0.14), Color(hex: 0x6A4DFF).opacity(0)],
                         center: .center, startRadius: 0, endRadius: 300
                     )
                     .frame(width: 640, height: 640)
-                    .position(x: w * 0.08, y: h * 0.10)
+                    .position(x: w * 0.96, y: h * 0.42)
 
                     RadialGradient(
-                        colors: [Color(hex: 0xA46BFF).opacity(dark ? 0.34 : 0.42), Color(hex: 0xA46BFF).opacity(0)],
-                        center: .center, startRadius: 0, endRadius: 290
-                    )
-                    .frame(width: 620, height: 620)
-                    .position(x: w * 0.95, y: h * 0.42)
-
-                    RadialGradient(
-                        colors: [Color(hex: 0x2FD6C0).opacity(dark ? 0.26 : 0.36), Color(hex: 0x2FD6C0).opacity(0)],
+                        colors: [Color(hex: 0x12A5A0).opacity(dark ? 0.09 : 0.10), Color(hex: 0x12A5A0).opacity(0)],
                         center: .center, startRadius: 0, endRadius: 260
                     )
                     .frame(width: 560, height: 560)
-                    .position(x: w * 0.22, y: h * 0.96)
-
-                    RadialGradient(
-                        colors: [Color(hex: 0xFF6FA8).opacity(dark ? 0.18 : 0.26), Color(hex: 0xFF6FA8).opacity(0)],
-                        center: .center, startRadius: 0, endRadius: 230
-                    )
-                    .frame(width: 500, height: 500)
-                    .position(x: w * 0.86, y: h * 0.80)
+                    .position(x: w * 0.20, y: h * 0.98)
                 }
                 .frame(width: w, height: h)
             }
             if colorScheme == .dark {
                 LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.26)],
+                    colors: [Color.clear, Color.black.opacity(0.30)],
                     startPoint: .center,
                     endPoint: .bottom
                 )
@@ -129,7 +127,7 @@ struct AppBackdrop: View {
     }
 }
 
-/// 页面统一背景（AppBackdrop + 半透明底色）：用于根页面与 sheet / 全屏页，保证玻璃材质下始终有透光层次。
+/// 页面统一背景（AppBackdrop + 半透明底色）：用于根页面与 sheet / 全屏页。
 struct PageBackground: View {
     var body: some View {
         ZStack {
@@ -197,8 +195,8 @@ func relativeTimeText(_ date: Date) -> String {
 
 // MARK: - 基础组件
 
-/// 液态玻璃表面：材质模糊 + 顶部镜面高光带 + 对角折射描边 + 强调色柔光与双层落影。
-/// 卡片（圆角矩形）与胶囊（Capsule）共用，深浅色分别调参；只作为背景使用，不拦截点击。
+/// 液态玻璃表面（Apple Design 风格）：薄材质 + 表面着色（浅色白玻璃 / 深色黑曜石玻璃）
+/// + 顶部镜面高光带 + 发丝描边 + 柔和落影 + 极淡的强调色辉光。只作为背景使用，不拦截点击。
 struct LiquidGlassSurface<S: InsettableShape>: View {
     let shape: S
     var strong: Bool = false
@@ -213,10 +211,10 @@ struct LiquidGlassSurface<S: InsettableShape>: View {
                 shape.fill(
                     LinearGradient(
                         colors: dark
-                            ? [Color.white.opacity(strong ? 0.13 : 0.08), Color.white.opacity(0.02), Color.white.opacity(0.05)]
-                            : [Color.white.opacity(strong ? 0.46 : 0.34), Color.white.opacity(0.12), Color.white.opacity(strong ? 0.32 : 0.22)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                            ? [Color(hex: 0x171A22).opacity(strong ? 0.86 : 0.74), Color(hex: 0x0E1016).opacity(strong ? 0.88 : 0.78)]
+                            : [Color.white.opacity(strong ? 0.86 : 0.74), Color.white.opacity(strong ? 0.70 : 0.58)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 )
             )
@@ -224,8 +222,8 @@ struct LiquidGlassSurface<S: InsettableShape>: View {
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(dark ? (strong ? 0.22 : 0.14) : 0.60), location: 0.0),
-                            .init(color: Color.white.opacity(0.0), location: 0.44)
+                            .init(color: Color.white.opacity(dark ? (strong ? 0.10 : 0.06) : (strong ? 0.50 : 0.36)), location: 0.0),
+                            .init(color: Color.white.opacity(0.0), location: 0.46)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -236,19 +234,18 @@ struct LiquidGlassSurface<S: InsettableShape>: View {
                 shape.strokeBorder(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(tones.strokeTop), location: 0.0),
-                            .init(color: Color.white.opacity(tones.strokeBottom), location: 0.40),
-                            .init(color: Color.white.opacity((tones.strokeTop + tones.strokeBottom) * 0.5), location: 0.72),
-                            .init(color: Color.white.opacity(tones.strokeTop * 0.8), location: 1.0)
+                            .init(color: (dark ? Color.white : Color.black).opacity(dark ? 0.26 : 0.07), location: 0.0),
+                            .init(color: (dark ? Color.white : Color.black).opacity(dark ? 0.04 : 0.05), location: 0.5),
+                            .init(color: Color.white.opacity(dark ? 0.10 : 0.65), location: 1.0)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: strong ? 1.2 : 1.0
+                    lineWidth: strong ? 1.0 : 0.8
                 )
             )
-            .shadow(color: Color.black.opacity(tones.shadow), radius: strong ? 16 : 18, y: strong ? 7 : 9)
-            .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 22, y: 6)
+            .shadow(color: Color.black.opacity(tones.shadow), radius: strong ? 14 : 12, y: strong ? 6 : 5)
+            .shadow(color: Palette.accent.opacity(tones.accentGlow), radius: 18, y: 4)
             .allowsHitTesting(false)
     }
 }
@@ -426,7 +423,7 @@ struct PosterCard: View {
                             .foregroundColor(.black)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.white.opacity(0.92)))
+                            .background(Capsule().fill(Palette.gold))
                             .padding(6)
                     }
                 }
@@ -463,8 +460,15 @@ struct Chip: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .foregroundColor(selected ? .white : Palette.text)
-            .background(Capsule().fill(selected ? Palette.accent : Palette.card))
-            .overlay(Capsule().strokeBorder(selected ? Color.clear : Palette.stroke.opacity(0.7), lineWidth: 0.8))
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(Palette.accent)
+                        .shadow(color: Palette.accent.opacity(0.30), radius: 8, y: 3)
+                } else {
+                    LiquidGlassSurface(shape: Capsule(), strong: false)
+                }
+            }
     }
 }
 
@@ -781,21 +785,20 @@ struct FloatingNavBar: View {
             .frame(height: 64)
         }
         .overlay {
-            // 液态高光扫光：切换 / 长按页签时从左到右掠过一条镜面反光
+            // 切换 / 长按时掠过一道淡淡的镜面反光
             GeometryReader { proxy in
                 LinearGradient(
                     colors: [
                         Color.clear,
-                        Color.white.opacity(dark ? 0.18 : 0.55),
-                        Color.white.opacity(dark ? 0.06 : 0.25),
+                        Color.white.opacity(dark ? 0.12 : 0.34),
                         Color.clear
                     ],
                     startPoint: .leading,
                     endPoint: .trailing
                 )
-                .frame(width: 150)
-                .blur(radius: 4)
-                .offset(x: sweepPhase * (proxy.size.width + 150) - 150)
+                .frame(width: 140)
+                .blur(radius: 5)
+                .offset(x: sweepPhase * (proxy.size.width + 140) - 140)
                 .allowsHitTesting(false)
             }
             .clipShape(Capsule())
@@ -822,28 +825,10 @@ struct FloatingNavBar: View {
     }
 
     private func glassShell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let dark = colorScheme == .dark
-        return content()
+        content()
             .background {
                 LiquidGlassSurface(shape: Capsule(), strong: true)
             }
-            .overlay(
-                // 液态折射内圈：上缘冷白高光 + 下缘微弱反光
-                Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(dark ? 0.30 : 0.85),
-                                Color.clear,
-                                Color.white.opacity(dark ? 0.10 : 0.40)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.9
-                    )
-                    .allowsHitTesting(false)
-            )
     }
 
     private func tabItem(_ tab: AppTab, dark: Bool) -> some View {
@@ -853,12 +838,12 @@ struct FloatingNavBar: View {
         let pillHere = pillTab == tab
         let tint: Color = pillHere
             ? Palette.accent
-            : (dark ? Color.white.opacity(0.88) : Palette.secondary)
+            : (dark ? Color.white.opacity(0.62) : Palette.secondary)
         return VStack(spacing: 3) {
             Image(systemName: tab.icon(selected: pillHere))
                 .font(.system(size: 19, weight: selected ? .semibold : .medium))
                 .frame(height: 22)
-                .scaleEffect(longPress ? 1.24 : (pressed ? 1.10 : (selected ? 1.04 : 1.0)))
+                .scaleEffect(longPress ? 1.22 : (pressed ? 1.08 : (selected ? 1.03 : 1.0)))
             Text(tab.title)
                 .font(.system(size: 10, weight: selected ? .semibold : .medium))
         }
@@ -867,27 +852,25 @@ struct FloatingNavBar: View {
         .frame(height: 52)
         .background {
             if pillHere {
-                // 液态玻璃「透镜」选中胶囊：透明玻璃底 + 强调色透光 + 镜面反光 + 强描边
+                // Apple 风格抬升胶囊：浅色为高光白玻璃片，深色为深色抬升玻璃；
+                // 强调色仅做少量透光 + 图标文字着色，保持干净克制。
                 Capsule()
                     .fill(.ultraThinMaterial)
                     .overlay(
                         Capsule().fill(
                             LinearGradient(
                                 colors: dark
-                                    ? [Palette.accent.opacity(0.38), Palette.accent.opacity(0.16)]
-                                    : [Palette.accent.opacity(0.20), Palette.accent.opacity(0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                                    ? [Color(hex: 0x2C303C).opacity(0.92), Color(hex: 0x22252F).opacity(0.84)]
+                                    : [Color.white.opacity(0.96), Color.white.opacity(0.82)],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
                         )
                     )
                     .overlay(
                         Capsule().fill(
                             LinearGradient(
-                                stops: [
-                                    .init(color: Color.white.opacity(dark ? 0.26 : 0.70), location: 0.0),
-                                    .init(color: Color.white.opacity(0.0), location: 0.50)
-                                ],
+                                colors: [Palette.accent.opacity(dark ? 0.20 : 0.09), Color.clear],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -897,24 +880,22 @@ struct FloatingNavBar: View {
                         Capsule().strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(dark ? 0.62 : 0.98),
-                                    Palette.accent.opacity(dark ? 0.55 : 0.40),
-                                    Color.white.opacity(dark ? 0.22 : 0.65)
+                                    (dark ? Color.white : Color.black).opacity(dark ? 0.22 : 0.06),
+                                    Color.white.opacity(dark ? 0.08 : 0.80)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: 1.1
+                            lineWidth: 0.8
                         )
                     )
-                    .shadow(color: Color.black.opacity(dark ? 0.40 : 0.14), radius: 7, y: 3)
-                    .shadow(color: Palette.accent.opacity(dark ? 0.45 : 0.28), radius: 14, y: 2)
+                    .shadow(color: Color.black.opacity(dark ? 0.42 : 0.14), radius: 6, y: 2)
                     .matchedGeometryEffect(id: "liquidTabPill", in: selectionNamespace)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 2)
             }
         }
-        .scaleEffect(longPress ? 1.07 : (pressed ? 0.95 : 1.0))
+        .scaleEffect(longPress ? 1.06 : (pressed ? 0.96 : 1.0))
         .animation(.spring(response: 0.30, dampingFraction: 0.72), value: longPress)
         .animation(.easeOut(duration: 0.12), value: pressed)
         .contentShape(Rectangle())

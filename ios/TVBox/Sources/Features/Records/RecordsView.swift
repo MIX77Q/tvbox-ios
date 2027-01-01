@@ -86,7 +86,7 @@ struct RecordsView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             Text("记录")
-                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                .font(.system(size: 32, weight: .bold))
                 .foregroundColor(Palette.text)
             Spacer()
             // 追剧分段的筛选与编辑按钮在 FollowingPanel 内自带，这里只服务历史 / 收藏

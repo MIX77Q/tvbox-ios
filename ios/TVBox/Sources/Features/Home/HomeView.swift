@@ -164,7 +164,7 @@ struct HomeView: View {
                         .clipped()
                 } else {
                     LinearGradient(
-                        colors: [Palette.cardHi, Palette.bg],
+                        colors: [Palette.cardHi, Palette.canvas],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -175,9 +175,9 @@ struct HomeView: View {
                 stops: [
                     .init(color: Color.black.opacity(0.32), location: 0.0),
                     .init(color: Color.black.opacity(0.0), location: 0.34),
-                    .init(color: Palette.bg.opacity(0.0), location: 0.54),
-                    .init(color: Palette.bg.opacity(0.94), location: 0.87),
-                    .init(color: Palette.bg, location: 1.0),
+                    .init(color: Palette.canvas.opacity(0.0), location: 0.54),
+                    .init(color: Palette.canvas.opacity(0.94), location: 0.87),
+                    .init(color: Palette.canvas, location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -187,12 +187,12 @@ struct HomeView: View {
             VStack(spacing: 10) {
                 if let hero = hero {
                     Text(hero.name)
-                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .font(.system(size: 30, weight: .bold))
                         .foregroundColor(.white)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .padding(.horizontal, 28)
-                        .shadow(color: Color.black.opacity(0.45), radius: 12, y: 4)
+                        .shadow(color: Color.black.opacity(0.50), radius: 14, y: 5)
                     heroDots
                 }
             }

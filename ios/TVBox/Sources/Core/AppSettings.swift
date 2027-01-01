@@ -40,12 +40,12 @@ final class AppSettings: ObservableObject {
         }
         var hex: UInt32 {
             switch self {
-            case .blue: return 0x2F6BFF
-            case .orange: return 0xF07C2E
-            case .green: return 0x22A06B
-            case .purple: return 0x7C5CFC
-            case .teal: return 0x0FA3B1
-            case .pink: return 0xE85D8D
+            case .blue: return 0x0A84FF
+            case .orange: return 0xF08A24
+            case .green: return 0x2BA36B
+            case .purple: return 0x7C5CFF
+            case .teal: return 0x0FA5B5
+            case .pink: return 0xE8598B
             }
         }
     }
@@ -98,12 +98,12 @@ final class AppSettings: ObservableObject {
     /// 标成 nonisolated：`Palette.accent` 是全局静态属性，在非主线程上下文也会被求值。
     nonisolated static var storedAccentHex: UInt32 {
         switch UserDefaults.standard.string(forKey: "ui.accent") ?? "" {
-        case "orange": return 0xF07C2E
-        case "green": return 0x22A06B
-        case "purple": return 0x7C5CFC
-        case "teal": return 0x0FA3B1
-        case "pink": return 0xE85D8D
-        default: return 0x2F6BFF
+        case "orange": return 0xF08A24
+        case "green": return 0x2BA36B
+        case "purple": return 0x7C5CFF
+        case "teal": return 0x0FA5B5
+        case "pink": return 0xE8598B
+        default: return 0x0A84FF
         }
     }
 }

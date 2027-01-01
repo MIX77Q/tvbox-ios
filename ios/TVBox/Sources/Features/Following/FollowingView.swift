@@ -350,7 +350,7 @@ struct FollowingView: View {
                 VStack(spacing: 0) {
                     HStack {
                         Text("追剧")
-                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .font(.system(size: 32, weight: .bold))
                             .foregroundColor(Palette.text)
                         Spacer()
                     }
