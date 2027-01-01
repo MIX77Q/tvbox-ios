@@ -205,10 +205,11 @@ def main() -> None:
     write(p, c)
 
     # ------------------------------------------------------------- SDK gate
-    print("[5/5] relax DUO_MIN_SDK for GitHub-hosted runners")
+    print("[5/5] relax DUO_MIN_SDK & bundle-id gate for GitHub-hosted runners")
     p = os.path.join(ios, "patch_ios_ipa.py")
     c = read(p)
     c = replace_once(c, 'DUO_MIN_SDK = "27.2"', 'DUO_MIN_SDK = "26.5"', p)
+    c = replace_once(c, 'DEFAULT_BUNDLE_ID = "com.pilipala.marcoMovie"', 'DEFAULT_BUNDLE_ID = "com.vboxtv.app"', p)
     write(p, c)
 
     print("rebrand complete.")
