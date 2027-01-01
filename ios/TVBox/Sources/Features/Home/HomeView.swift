@@ -175,9 +175,9 @@ struct HomeView: View {
                 stops: [
                     .init(color: Color.black.opacity(0.34), location: 0.0),
                     .init(color: Color.black.opacity(0.0), location: 0.30),
-                    .init(color: Color.black.opacity(0.0), location: 0.44),
-                    .init(color: Color.black.opacity(0.46), location: 0.70),
-                    .init(color: Palette.canvas.opacity(0.92), location: 0.88),
+                    .init(color: Color.black.opacity(0.0), location: 0.52),
+                    .init(color: Color.black.opacity(0.30), location: 0.74),
+                    .init(color: Palette.canvas.opacity(0.92), location: 0.90),
                     .init(color: Palette.canvas, location: 1.0),
                 ],
                 startPoint: .top,
@@ -198,6 +198,18 @@ struct HomeView: View {
                 }
             }
             .padding(.bottom, 18)
+            .background(alignment: .bottom) {
+                // 标题背后的柔和暗角：浅色海报 / 浅色模式下也保证白色标题的对比度
+                LinearGradient(
+                    colors: [Color.black.opacity(0.0), Color.black.opacity(0.58)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 190)
+                .blur(radius: 18)
+                .padding(.horizontal, -36)
+                .allowsHitTesting(false)
+            }
         }
         .frame(height: 440)
         .contentShape(Rectangle())
