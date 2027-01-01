@@ -4,6 +4,16 @@ SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` 
 
 > **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v3.1.0 / VBoxTV**，[run 53069639952](https://github.com/MIX77Q/tvbox-ios/actions/runs/53069639952) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 0.36 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v3.1.0 build 21，30,452,246 bytes，全新品牌图标 + Apple 风格黑曜石/分组灰配色 + 发丝玻璃 UI；libmpv 引擎为 MarcoMovie 桥接 + libmpv 0.36 + GLES3 16F FBO/IOSurface + Metal，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v3.1.0-自检报告.md`，逐页截图在 `dist/ui-probe-v3.1.0/`，新图标 `dist/v3.1.0-icon.png`（历史版本报告：v3.0.0 / v2.0.5 / v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留） · **许可**：GPL-3.0（见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
 
+## MarcoMovie 重建版：VBoxTV（原生 MarcoMovie iOS 内核整包重打包）
+
+以 `Pilipala9919/MarcoMovie` 的原生 iOS 工程（Swift + libmpv 0.36 + QuickJS/CatPaw + 内嵌 Python）为基础的第二个客户端，固定上游 commit `ba87557`，由 `marco/rebrand.py` 自动重构后打包：
+
+- **去品牌化**：显示名 `Marco Movie` → `VBoxTV`，Bundle ID `com.pilipala.marcoMovie` → `com.vboxtv.app`，URL scheme 增加 `vboxtv://`（保留 `marcomovie://` 兼容），Bonjour 服务、Emby/Plex 客户端标识、OAuth 完成页文案全部替换；应用图标 / Logo / 明暗两版横幅字标换成自绘珍珠银 V 胶片缎带品牌（`marco/brand/`，Pillow 程序化生成）。
+- **去作者端点**：更新检查、远程公告、官网下载页全部指向本仓库（`MIX77Q/tvbox-ios`），可信下载白名单同步收紧；`marco/ota/notice.json` 预置关闭公告。
+- **预置源**：首次启动自动导入三个 TVBox 配置（麦田影院 tvbox-py / EasyTV 综合 / Clun 盒子源），全失败时下次冷启动重试；上游 ConfigDecoder 原生支持 TVBox JSON（sites/spider/lives/Base64/Hex-AES）、drpy Python 源（内嵌 CPython）与 QuickJS 脚本源。
+- **合规边界**：GPL-3.0 要求保留版权与许可声明——上游 `LICENSE` / `NOTICE` / `THIRD_PARTY_NOTICES.md` 及源文件 `Copyright (C) 2026 Pilipala` 头**原样保留**，仅替换用户可见品牌层；补丁与固定 commit 全部入库可审计。
+- **构建**：GitHub 托管 runner 最高 Xcode 26.6（iPhoneOS SDK 26.5），补丁放宽上游 27.2 门禁后 **SDK 26.5 一次编译通过**；CI `build-marco-ipa.yml`（run 53078426984 全绿）产出 `dist/VBoxTV-0.9.4-ios-unsigned.ipa`（69,008,618 bytes，sha256 `0e279162…72b1d9`，131 个内嵌框架：Mpv/FFmpeg/NodeMobile/Python/lxml/pycryptodome）。
+
 ## v3.1.0：全新品牌图标 · Apple 风格色彩系统 · 玻璃 UI 风格
 
 - **图标**：新设计黑曜石底 + 珍珠银胶片缎带「V」+ 天蓝玻璃播放三角（Pillow 4× 超采样矢量绘制），写入 `AppIcon` / `AppLogo`；此前引用的 `AppIcon.icns` 磁盘上不存在，故自行设计。
