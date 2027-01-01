@@ -173,10 +173,11 @@ struct HomeView: View {
             }
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.32), location: 0.0),
-                    .init(color: Color.black.opacity(0.0), location: 0.34),
-                    .init(color: Palette.canvas.opacity(0.0), location: 0.54),
-                    .init(color: Palette.canvas.opacity(0.94), location: 0.87),
+                    .init(color: Color.black.opacity(0.34), location: 0.0),
+                    .init(color: Color.black.opacity(0.0), location: 0.30),
+                    .init(color: Color.black.opacity(0.0), location: 0.44),
+                    .init(color: Color.black.opacity(0.46), location: 0.70),
+                    .init(color: Palette.canvas.opacity(0.92), location: 0.88),
                     .init(color: Palette.canvas, location: 1.0),
                 ],
                 startPoint: .top,
@@ -192,7 +193,7 @@ struct HomeView: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .padding(.horizontal, 28)
-                        .shadow(color: Color.black.opacity(0.50), radius: 14, y: 5)
+                        .shadow(color: Color.black.opacity(0.60), radius: 10, y: 3)
                     heroDots
                 }
             }
