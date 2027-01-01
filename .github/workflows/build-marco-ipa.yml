@@ -1,0 +1,145 @@
+name: Build VBoxTV iOS IPA (MarcoMovie rebuild)
+
+# Rebuilds Pilipala9919/MarcoMovie's native iOS app at a pinned upstream commit,
+# applies marco/rebrand.py (VBoxTV branding + preset TVBox sources, GPL notices
+# preserved) and produces an unsigned iPhone/iPad IPA.
+#
+# GPL-3.0: source provenance is preserved — the pinned upstream commit and every
+# patch we apply are in this repository; LICENSE/NOTICE files stay untouched.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "marco/**"
+      - ".github/workflows/build-marco-ipa.yml"
+
+permissions:
+  contents: read
+
+env:
+  MARCO_REPO: Pilipala9919/MarcoMovie
+  MARCO_COMMIT: ba875574c62457e0c2aca914d5337d31cc6f117e
+
+jobs:
+  build:
+    name: VBoxTV iOS IPA (Xcode 26.6 / SDK 26.5)
+    runs-on: macos-26
+    timeout-minutes: 100
+    env:
+      MARCOMOVIE_IOS_MIN_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Select Xcode 26.6 (iPhoneOS SDK 26.5)
+        run: |
+          set -euo pipefail
+          SELECTED=/Applications/Xcode_26.6.app/Contents/Developer
+          [ -x "$SELECTED/usr/bin/xcodebuild" ] || SELECTED=/Applications/Xcode.app/Contents/Developer
+          export DEVELOPER_DIR="$SELECTED"
+          echo "DEVELOPER_DIR=$SELECTED" >> "$GITHUB_ENV"
+          xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS SDK: $SDK_VERSION"
+          python3 - "$SDK_VERSION" <<'PY'
+          import sys
+          major = int(sys.argv[1].split(".")[0])
+          minor = int(sys.argv[1].split(".")[1]) if "." in sys.argv[1] else 0
+          assert (major, minor) >= (26, 5), f"iPhoneOS SDK {sys.argv[1]} is below 26.5"
+          PY
+
+      - name: Clone upstream MarcoMovie at pinned commit
+        run: |
+          set -euo pipefail
+          git clone "https://github.com/${MARCO_REPO}.git" MarcoMovie
+          cd MarcoMovie
+          git fetch --depth 1 origin "$MARCO_COMMIT"
+          git checkout --detach "$MARCO_COMMIT"
+          git rev-parse HEAD
+
+      - name: Apply VBoxTV rebrand + preset sources
+        run: python3 marco/rebrand.py "$GITHUB_WORKSPACE/MarcoMovie"
+
+      - name: Fetch verified iOS native runtime inputs (CPython + CatPaw + libmpv v0.6.0)
+        working-directory: MarcoMovie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, subprocess
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from scripts.ios_cpython.run_cpython_probe import URL, SHA256
+          from scripts.prepare_catpaw_runtime import ASSETS
+          for url, expected, folder in [(URL, SHA256, Path('tools/python-ios')), (*ASSETS['ios'], Path('tools/catpaw'))]:
+              parts = urlsplit(url).path.strip('/').split('/')
+              if urlsplit(url).hostname != 'github.com' or len(parts) != 6 or parts[2:4] != ['releases', 'download']:
+                  raise ValueError('Expected a pinned GitHub release asset')
+              folder.mkdir(parents=True, exist_ok=True)
+              target = folder / parts[-1]
+              if not target.exists():
+                  subprocess.run(['gh', 'release', 'download', parts[4], '--repo', '/'.join(parts[:2]),
+                                  '--pattern', parts[-1], '--dir', str(folder)], check=True, timeout=600)
+              if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
+                  raise ValueError('Runtime asset SHA-256 mismatch')
+          PY
+          python3 ios/prepare_ios.py --fetch-mpv-dir ios/Stage/mpv-xcframeworks
+
+      - name: Prepare verified iOS Python stage
+        working-directory: MarcoMovie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/prepare_ios_python_runtime.py prepare --stage-dir ios/Stage/python-runtime --frameworks ios/Stage/python-frameworks
+
+      - name: Stage CatPaw NodeMobile
+        working-directory: MarcoMovie
+        run: |
+          python3 scripts/prepare_catpaw_runtime.py --platform ios --destination ios/Stage/catpaw-frameworks
+
+      - name: Build and verify the iOS IPA
+        working-directory: MarcoMovie
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json; print(json.load(open('ios/edition-versions.json'))['ios']['versionName'])")
+          BUILD=$(python3 -c "import json; print(json.load(open('ios/edition-versions.json'))['ios']['buildNumber'])")
+          IPA_NAME="VBoxTV-$VERSION-ios-unsigned.ipa"
+          mkdir -p ios/dist
+          if ! python3 ios/build_duo_ipa.py --ipa "ios/dist/$IPA_NAME" > ios/build-ios.log 2>&1; then
+            tail -n 200 ios/build-ios.log >&2
+            exit 1
+          fi
+          tail -n 40 ios/build-ios.log
+          (cd ios/dist && shasum -a 256 "$IPA_NAME" > "$IPA_NAME.sha256")
+          cat "ios/dist/$IPA_NAME.sha256"
+          echo "IPA_PATH=$PWD/ios/dist/$IPA_NAME" >> "$GITHUB_ENV"
+          echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
+          echo "IPA_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "IPA_BUILD=$BUILD" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VBoxTV-iOS-IPA
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            MarcoMovie/ios/dist/VBoxTV-*-ios-unsigned.ipa
+            MarcoMovie/ios/dist/VBoxTV-*-ios-unsigned.ipa.sha256
+
+      - name: Retain build diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VBoxTV-build-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            MarcoMovie/ios/build-ios.log
+            MarcoMovie/ios/Stage/python-runtime/crypto-logs/*.log
+            MarcoMovie/ios/Stage/python-runtime/lxml-logs/*.log
+            MarcoMovie/ios/Stage/python-runtime/lxml-logs/*.json
