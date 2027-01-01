@@ -1,0 +1,29 @@
+name: Probe runner Xcode versions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      matrix:
+        runner: [macos-latest, macos-26, macos-15]
+      fail-fast: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Report Xcode toolchains
+        run: |
+          echo "Runner label: ${{ matrix.runner }}"
+          ls /Applications | grep -i xcode || true
+          for app in /Applications/Xcode*.app; do
+            [ -x "$app" ] || continue
+            dev="$app/Contents/Developer"
+            ver=$(DEVELOPER_DIR="$dev" xcodebuild -version | head -n 1)
+            sdk=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version)
+            echo "$app => $ver, iPhoneOS SDK $sdk"
+          done
+          sw_vers
