@@ -2,7 +2,14 @@
 
 SwiftUI 原生播放器客户端，兼容 TVBox 生态的 JSON 配置（`sites` / `lives` / `parses` / `spider` / `flags`），并针对三条真实配置做了完整适配：
 
-> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v3.0.0 / VBoxTV**，[run 53056735693](https://github.com/MIX77Q/tvbox-ios/actions/runs/53056735693) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 0.36 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v3.0.0 build 20，29,378,517 bytes，libmpv 引擎基于 MarcoMovie 原生桥接全新重构：libmpv 0.36 + GLES3 离屏 16F FBO/IOSurface 环形 4 槽 + Metal 零拷贝 + `videotoolbox` 零拷贝硬解，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v3.0.0-自检报告.md`，逐页截图在 `dist/ui-probe-v3.0.0/`（历史版本报告：v2.0.5 / v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留） · **许可**：GPL-3.0（见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
+> **仓库**：<https://github.com/MIX77Q/tvbox-ios>（公开） · **构建状态**：[Build unsigned iOS IPA](https://github.com/MIX77Q/tvbox-ios/actions) 已通过（**v3.1.0 / VBoxTV**，[run 53069639952](https://github.com/MIX77Q/tvbox-ios/actions/runs/53069639952) 15/15 步全绿：模拟器编译检查 + 142 条逻辑断言 + 内嵌 Python 自检 + libmpv 0.36 自检与软/硬解播放探针 + 11 页 UI 截图 + 断言门禁 + 未签名设备包） · **产物**：`dist/TVBox-unsigned.ipa`（v3.1.0 build 21，30,452,246 bytes，全新品牌图标 + Apple 风格黑曜石/分组灰配色 + 发丝玻璃 UI；libmpv 引擎为 MarcoMovie 桥接 + libmpv 0.36 + GLES3 16F FBO/IOSurface + Metal，显示名 VBoxTV，未签名，需 Sideloadly / AltStore 自签安装） · **自检报告**：`dist/v3.1.0-自检报告.md`，逐页截图在 `dist/ui-probe-v3.1.0/`，新图标 `dist/v3.1.0-icon.png`（历史版本报告：v3.0.0 / v2.0.5 / v2.0.4 / v2.0.3 / v2.0.2 / v2.0.1 / v2.0.0 / v1.9.0 / v1.8.0 / v1.7.0 / v1.6.0 / v1.5.0 / v1.4.0 同名目录保留） · **许可**：GPL-3.0（见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
+
+## v3.1.0：全新品牌图标 · Apple 风格色彩系统 · 玻璃 UI 风格
+
+- **图标**：新设计黑曜石底 + 珍珠银胶片缎带「V」+ 天蓝玻璃播放三角（Pillow 4× 超采样矢量绘制），写入 `AppIcon` / `AppLogo`；此前引用的 `AppIcon.icns` 磁盘上不存在，故自行设计。
+- **色彩**（对齐 MarcoMovie Apple Design 令牌）：画布浅 `#F2F2F7` / 深 `#0B0C10`；卡片白 / `#161820`；墨色 `#121316` / `#F5F6FA`；发丝描边黑 8% / 白 14%；影院金评分 `#C9870B` / `#F9C447`；默认强调色改 `#0A84FF` 并微调全部色板；背景由四色高饱和光斑改为克制的蓝 / 靛紫 / 青光晕。
+- **UI 风格**：`LiquidGlassSurface` 改为薄材质 + 表面着色（白玻璃 / 黑曜石玻璃）+ 收敛的镜面高光 + 发丝描边 + 柔和阴影；底部导航改为 Apple 抬升胶囊（选中浅色白玻璃片 / 深色抬升深灰玻璃，强调色仅着色图标与微透光）；大标题由圆体 Heavy 改为 SF Pro 粗体；分类 Chip、评分角标、设置/搜索/记录/追剧全部继承新系统；首页横幅过渡到 `Palette.canvas` 并加标题柔和暗角保证浅色可读性。
+- **CI**：run 53069639952 15/15 全绿；142 条断言；11 页探针首次通过；`player-mpv` 画面正常。
 
 ## v3.0.0：以 MarcoMovie 为基座全新重构 libmpv 引擎（libmpv 0.36 + GLES3 16F FBO/IOSurface + Metal）
 

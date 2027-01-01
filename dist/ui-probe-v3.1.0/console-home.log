@@ -1,0 +1,212 @@
+SELFTEST begin
+SELFTEST bundle=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/C68E4260-702D-4D34-A7F5-0FF51B3F61BD/TVBox.app
+SELFTEST file bootstrap.js = true
+SELFTEST file Frameworks/Python.framework/Python = true
+SELFTEST file python/lib/python3.13/site-packages/tvbox_bridge.py = true
+SELFTEST file python/lib/python3.13/site-packages/base/spider.py = true
+SELFTEST file python/lib/python3.13/site-packages/Crypto/Cipher/AES.py = true
+SELFTEST file python/lib/python3.13/site-packages/lxml/etree.py = true
+[PyRuntime] run action=home: ensureStarted
+[PyRuntime] ensureStarted: home=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/C68E4260-702D-4D34-A7F5-0FF51B3F61BD/TVBox.app/python sitePackages=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/C68E4260-702D-4D34-A7F5-0FF51B3F61BD/TVBox.app/python/lib/python3.13/site-packages
+[tvbox_py] start: home=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/C68E4260-702D-4D34-A7F5-0FF51B3F61BD/TVBox.app/python
+[tvbox_py] start: site-packages=/Users/runner/Library/Developer/CoreSimulator/Devices/F745E27E-1E61-4B8F-AD2F-9FCBF8AE6D18/data/Containers/Bundle/Application/C68E4260-702D-4D34-A7F5-0FF51B3F61BD/TVBox.app/python/lib/python3.13/site-packages
+[tvbox_py] start: PyConfig_InitPythonConfig
+[tvbox_py] start: PyConfig_SetBytesString(home)
+[tvbox_py] start: Py_InitializeFromConfig
+[tvbox_py] start: interpreter ready
+[tvbox_py] start: sys.path updated
+[tvbox_py] start: PyRun_SimpleString done
+[tvbox_py] start: tvbox_bridge imported
+[tvbox_py] start: ok (GIL released)
+[PyRuntime] ensureStarted: tvbox_py_start -> 0
+[tvbox_py] call tvbox_init
+[PyRuntime] run action=home: ensureStarted
+[PyRuntime] ensureStarted: tvbox_py_init -> ok
+[PyRuntime] ensureStarted: done
+[PyRuntime] run action=home: dispatching to work queue
+[tvbox_py] call tvbox_run action=home
+[PyRuntime] run action=home: dispatching to work queue
+[tvbox_py] call tvbox_run action=home
+[PyRuntime] run action=home: raw reply 70 chars: {"ok": true, "data": {"class": [{"type_id": "1", "type_name": "电影"}]}}
+SELFTEST python home OK = {"class":[{"type_name":"电影","type_id":"1"}]}
+[PyRuntime] run action=category: ensureStarted
+[PyRuntime] run action=category: dispatching to work queue
+[tvbox_py] call tvbox_run action=category
+[PyRuntime] run action=category: raw reply 106 chars: {"ok": true, "data": {"list": [{"vod_id": "v1", "vod_name": "自检影片", "vod_pic": "", "vod_remarks": "HD"}]}}
+SELFTEST python category OK = {"list":[{"vod_pic":"","vod_name":"自检影片","vod_remarks":"HD","vod_id":"v1"}]}
+[PyRuntime] run action=detail: ensureStarted
+[PyRuntime] run action=detail: dispatching to work queue
+[tvbox_py] call tvbox_run action=detail
+[PyRuntime] run action=detail: raw reply 143 chars: {"ok": true, "data": {"list": [{"vod_id": "v1", "vod_name": "自检影片", "vod_play_from": "线路1", "vod_play_url": "第1集$http://example.com/a.m3u8"}]}}
+SELFTEST python detail OK = {"list":[{"vod_play_from":"线路1","vod_play_url":"第1集$http:\/\/example.com\/a.m3u8","vod_name":"自检影片","vod_id":"v1"}]}
+[PyRuntime] run action=play: ensureStarted
+[PyRuntime] run action=play: dispatching to work queue
+[tvbox_py] call tvbox_run action=play
+[PyRuntime] run action=play: raw reply 70 chars: {"ok": true, "data": {"parse": 1, "url": "http://example.com/a.m3u8"}}
+SELFTEST python play OK = {"url":"http:\/\/example.com\/a.m3u8","parse":1}
+SELFTEST python version = 3.13.18 (main, Dec 21 2026, 12:04:52) [Clang 21.0.0 (clang-2100.1.1.101)]
+SELFTEST pythonSummary = ok
+CHECK PASS sanitizer.comment+trailing-comma :: {
+  
+  "a": 1,
+  "b": [1, 2],
+   "c": "x // not comment"
+}
+CHECK PASS JSONValue.stringValue
+CHECK PASS JSONValue.intValue
+CHECK PASS JSONValue.boolValue
+CHECK PASS JSONValue.arrayValue
+CHECK PASS JSONValue.objectValue
+CHECK PASS JSONValue.missing-key
+CHECK PASS JSONValue.encode-roundtrip
+CHECK PASS PlayListParser.flag-count
+CHECK PASS PlayListParser.flag-names
+CHECK PASS PlayListParser.episode-count
+CHECK PASS PlayListParser.episode-url
+CHECK PASS PlayListParser.no-dollar-naming
+CHECK PASS PlayListParser.empty
+CHECK PASS PlayListParser.default-flag
+CHECK PASS PlayListParser.episode-line-suffix :: http://a/video.m3u8
+CHECK PASS PlayURL.m3u8
+CHECK PASS PlayURL.mp4-with-query
+CHECK PASS PlayURL.page-not-direct
+CHECK PASS PlayURL.ftp-not-direct
+CHECK PASS PlayURL.m3u8-in-query
+CHECK PASS PlayURL.line-suffix.url :: https://bp-resource-dfl.bestv.cn/148/3/video.m3u8
+CHECK PASS PlayURL.line-suffix.line :: LR•IPV4•2『线路1』
+CHECK PASS PlayURL.line-suffix.query :: http://101.66.198.154:9901/tsfile/live/0001_1.m3u8?key=txiptv&playlive=0&authid=0
+CHECK PASS PlayURL.line-suffix.keep-query-dollar :: https://a.com/live.m3u8?token=a$b
+CHECK PASS PlayURL.line-suffix.direct
+CHECK PASS PlayURL.loopback
+CHECK PASS PlayURL.loopback-direct
+CHECK PASS PlayURL.parse-respected
+CHECK PASS PlayURL.non-http-not-native
+CHECK PASS resolve.relative-dot :: https://example.com/cfg/js/a.js
+CHECK PASS resolve.protocol-relative
+CHECK PASS resolve.absolute-unchanged
+CHECK PASS normalizeExt.inline-json-kept
+CHECK PASS normalizeExt.relative
+CHECK PASS normalizeExt.nil
+CHECK PASS HTMLUtils.strip :: Hello World & more
+CHECK PASS playerTimeText.0
+CHECK PASS playerTimeText.65
+CHECK PASS playerTimeText.3725
+CHECK PASS playerTimeText.nan
+CHECK PASS progressPercent.50
+CHECK PASS progressPercent.zero-duration
+CHECK PASS ratingOf.score
+CHECK PASS ratingOf.non-score
+CHECK PASS LiveParser.m3u-count :: 2
+CHECK PASS LiveParser.m3u-fields
+CHECK PASS LiveParser.txt
+CHECK PASS LiveParser.line-suffix.url :: https://bp-resource-dfl.bestv.cn/148/3/video.m3u8
+CHECK PASS LiveParser.line-suffix.line :: LR•IPV4•2『线路1』
+CHECK PASS LiveParser.txt-line-suffix :: http://192.151.150.154/live/cctv8k.m3u8
+CHECK PASS config.stats :: total=6 playable=4 unsupported=2
+CHECK PASS config.kinds
+CHECK PASS config.unsupported-reason
+CHECK PASS config.lives+parses+flags
+CHECK PASS EngineContext.resolvedAPI :: https://example.com/cfg/js/x.js
+CHECK PASS EngineContext.resolvedExt :: https://example.com/cfg/rule.json
+CHECK PASS config.invalid
+CHECK PASS config.multi-repo :: 3
+CHECK PASS config.repos-key
+CHECK PASS config.not-multi-repo
+CHECK PASS XBPDsl.evalField-attr :: 家在澳门
+CHECK PASS XBPDsl.evalField-text :: 第1集
+CHECK PASS XBPDsl.md5Hex :: 900150983cd24fb0d6963f7d28e17f72
+CHECK PASS XBPDsl.base64Decode :: hello
+CHECK PASS XBPDsl.splitTop
+CHECK PASS XBPDsl.subExtractAll :: count=2
+CHECK PASS MediaInspector.fourCC
+CHECK PASS MediaProbe.evaluate.hev1-patchable
+CHECK PASS MediaProbe.evaluate.av01
+CHECK PASS MediaProbe.evaluate.h264
+CHECK PASS MediaProbe.evaluate.hvc1-sdr
+CHECK PASS MediaInspector.isHLS
+CHECK PASS MediaProbe.evaluate.dolby
+CHECK PASS MediaProbe.evaluate.vvc
+CHECK PASS HLS.variants :: 2
+CHECK PASS HLS.attributes :: hvc1.2.4.L153.B0+ec-3
+CHECK PASS HLS.probe.top4k-hdr :: hvc1 3840x2160 tf=PQ 25.0fps audio=? [4K]
+CHECK PASS HLS.probe.4k-sdr-ok :: hvc1 3840x2160 audio=? [4K]
+CHECK PASS HLS.probe.dolby-blocked :: 该视频是 Dolby Vision（dvh1），iOS 原生播放器无法稳定解码，已拦截。请换 SDR / 普通 HEVC 线路或清晰度。
+CHECK PASS HLS.media-playlist-empty
+CHECK PASS MP4Box.parse-codec :: hev1 3840x2160
+CHECK PASS MP4Box.parse-hvcc :: Main10@L5.1 4:2:0
+CHECK PASS MP4Box.parse-colr :: PQ
+CHECK PASS MP4Box.entry-offset
+CHECK PASS RawProbe.hev1-patch :: [TVBox.BytePatch(offset: 1092, from: "hev1", to: "hvc1")]
+CHECK PASS RawProbe.hev1-allowed :: nil
+CHECK PASS StreamRelay.applyPatches :: hvc1
+CHECK PASS StreamRelay.applyPatches-outside
+CHECK PASS RawProbe.hvc1-no-patch
+CHECK PASS MP4Box.moov-in-tail :: 4128/224
+CHECK PASS RawProbe.mkv-blocked
+CHECK PASS RawProbe.hev1-no-arrays-blocked
+CHECK PASS RawProbe.hdr-needs-device
+CHECK PASS RawProbe.av1-device-dependent
+CHECK PASS RawProbe.detect-mkv
+CHECK PASS RawProbe.detect-mp4 :: isom
+CHECK PASS Diag.shortURL.redact :: https://a.com/x/y.mp4?<23 chars>
+CHECK PASS PlayerGestureMath.clamp
+CHECK PASS PlayerGestureMath.seekSpan
+CHECK PASS PlayerGestureMath.seekTarget
+CHECK PASS PlayerGestureMath.seekTarget.clamp
+CHECK PASS PlayerGestureMath.vertical
+CHECK PASS SearchKit.normalize
+CHECK PASS SearchKit.dedupe
+CHECK PASS SearchKit.history
+CHECK PASS SearchKit.history-limit
+CHECK PASS SourceChecker.summary :: 源检查结果：正常 1 · 异常 1 · 失败 1
+检查时间：2027-01-01 01:44:24
+源A [正常 · 120ms] 站点 10（可用 8）
+  http://a
+  └ 子仓 [异常 · 300ms] 无点播站点
+  └   http://b
+源C [失败 · 12000ms] 请求超时
+  http://c
+CHECK PASS SourceChecker.empty-summary
+CHECK PASS EnginePlanner.avplayer-first :: avplayer
+CHECK PASS EnginePlanner.mkv-fallback :: mkv
+CHECK PASS EnginePlanner.no-fallback-blocked
+CHECK PASS EnginePlanner.no-mpv-blocked
+CHECK PASS EnginePlanner.forced-avplayer-blocked
+CHECK PASS EnginePlanner.forced-mpv
+CHECK PASS EnginePlanner.hev1-no-arrays-mpv :: hev1-no-arrays
+CHECK PASS EnginePlanner.dolby-mpv :: dolby-vision
+CHECK PASS EnginePlanner.hls-probe-mpv :: dolby-vision
+CHECK PASS EnginePlanner.chain-avplayer :: avplayer,mpv,mpvSoft
+CHECK PASS EnginePlanner.chain-mkv :: mpv,mpvSoft
+CHECK PASS EnginePlanner.chain-no-mpv
+CHECK PASS EnginePlanner.chain-no-fallback
+CHECK PASS EnginePlanner.chain-forced-avplayer :: avplayer
+CHECK PASS EnginePlanner.chain-forced-mpv :: mpv,mpvSoft
+CHECK PASS EnginePlanner.chain-forced-soft :: mpvSoft
+CHECK PASS EnginePlanner.forced-mpv-soft :: forced-mpvSoft
+CHECK PASS EnginePlanner.chain-forced-soft-unavailable
+CHECK PASS EnginePreference.map
+CHECK PASS MPVDecodeConfig.hwdec
+CHECK PASS PlayerEngineKind.usesMPV
+CHECK PASS MPVSafety.levels
+CHECK PASS MPVSafety.hwdec
+CHECK PASS MPVSafety.effectiveKind
+CHECK PASS AppTab.three-tabs :: home,records,settings
+CHECK PASS AppTab.no-following
+CHECK PASS AppTab.no-live
+CHECK PASS StartTab.no-following
+CHECK PASS SearchScope.titles :: 当前站点,当前配置,全部配置
+CHECK PASS SearchScope.resolve
+CHECK PASS HomeSiteResolver.pick :: cms1
+SELFTEST mpv = api=2.1 version=mpv 0.36.0
+CHECK PASS MPV.linked-and-init :: api=2.1 version=mpv 0.36.0
+CHECK PASS MPV.api-version :: 2.1
+SELFTEST logicSummary = ok
+SELFTEST diag log bytes = 321
+SELFTEST end
+[PyRuntime] run action=home: raw reply 20778 chars: {"ok": true, "data": {"class": [{"type_id": "26", "type_name": "短剧"}, {"type_id": "1", "type_name": "电影"}, {"type_id": "2", "type_name": "电视剧"}, {"type_id": "4", "type_name": "动漫"}
+[PyRuntime] run action=category: ensureStarted
+[PyRuntime] run action=category: dispatching to work queue
+[tvbox_py] call tvbox_run action=category
+[PyRuntime] run action=category: raw reply 23643 chars: {"ok": true, "data": {"page": 1, "pagecount": 1, "limit": 139, "total": 139, "list": [{"vod_id": "188066", "vod_name": "邪物点当铺，只收凶物", "vod_pic": "https://wework.qpic.cn/wwpic3az/278
+com.example.tvbox: 25702
